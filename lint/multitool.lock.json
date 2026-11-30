@@ -128,41 +128,41 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.113/ty-aarch64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-aarch64-unknown-linux-musl.tar.gz",
         "file": "ty-aarch64-unknown-linux-musl/ty",
-        "sha256": "c615e25a5304d265e5705c12809d691548910a15b7a6157453ee54d56e350721",
+        "sha256": "2be9d7707d52d32bdb18afd93a8edfdc52793059452ad42c1a6bad67b79aff80",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.113/ty-x86_64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-x86_64-unknown-linux-musl.tar.gz",
         "file": "ty-x86_64-unknown-linux-musl/ty",
-        "sha256": "398df5d060d0d783e5a4071b026066ef19e9ed8006c30d9c7765d652492f2d7c",
+        "sha256": "af73283fdc6b9cfdbf16059774de177f008c20abd85c053bec7ce42838da6553",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.113/ty-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-aarch64-apple-darwin.tar.gz",
         "file": "ty-aarch64-apple-darwin/ty",
-        "sha256": "209a3a742a8cf8a02d5836f99c8e0f00c8465afa0721c01af4cecf3ed0802248",
+        "sha256": "f079c77308f52972380c5dced1acf0b3b8d4dcd258c5b51d1fd6711c4b1524f2",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.113/ty-x86_64-apple-darwin.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-x86_64-apple-darwin.tar.gz",
         "file": "ty-x86_64-apple-darwin/ty",
-        "sha256": "2f9eeb377d2962eff3c66616dd46610caafe4c0f2ba69cf29de4ab7cf3d4a108",
+        "sha256": "106fabb17e5b9dc031b2232082a773f3e036f1e4ee6e593d022597302d099085",
         "os": "macos",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.113/ty-x86_64-pc-windows-msvc.zip",
+        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-x86_64-pc-windows-msvc.zip",
         "file": "ty.exe",
-        "sha256": "4e7fed20d666339550b37c679d364ae04836702378d5d4ae0900f26cd05948b7",
+        "sha256": "50bb8cf240e7a4627c9e3608ae2868ccf46142e68f2449aeb59df0287e0e8911",
         "os": "windows",
         "cpu": "x86_64"
       }
