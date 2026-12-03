@@ -25,7 +25,8 @@ driver (`//lint/private/gopackagesdriver_static`), which only reads those files.
 Requires rules_go >= 0.61.0 (for cgo test inputs).
 """
 
-load("@io_bazel_rules_go//go/private:providers.bzl", "GoStdLib")
+load("@io_bazel_rules_go//go/private:mode.bzl", "installsuffix")
+load("@io_bazel_rules_go//go/private:providers.bzl", "GoConfigInfo", "GoStdLib")
 load("@io_bazel_rules_go//go/tools/gopackagesdriver:aspect.bzl", "GoPkgInfo", "go_pkg_info_aspect")
 load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OUTFILE_FORMAT", "SARIF_PARSER_TOOLCHAIN", "output_files", "should_visit")
 
@@ -70,7 +71,7 @@ def _stage_pkg_metadata(ctx, pkg_info, mnemonic):
     )
     return pkg_metadata_dir
 
-def _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs):
+def _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs, mode):
     """Environment variables that tell the driver and Go where everything is.
 
     Args:
@@ -78,6 +79,7 @@ def _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs):
         driver: our GOPACKAGESDRIVER binary
         pkg_metadata_dir: the directory from _stage_pkg_metadata
         stdlib_archive_dirs: the compiled stdlib (a list with the "pkg" directory)
+        mode: the rules_go GoConfigInfo of the linted target's configuration
 
     Returns:
         a dict of environment variables for the lint action.
@@ -98,13 +100,19 @@ def _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs):
         # One CPU thread stops this in practice, but it is not a full guarantee.
         # Each action lints only one package, so the speed cost is small.
         "GOMAXPROCS": "1",
+        # Load and type-check for the target's platform and build tags, which
+        # the compiled stdlib was built with.
+        "GOOS": mode.goos,
+        "GOARCH": mode.goarch,
+        "GOTAGS": ",".join(mode.tags),
     }
 
-    # Tell the driver where the compiled stdlib is.
-    # The driver adds "<goos>_<goarch>/<importpath>.a" to this path, for example
-    # ".../pkg" + "linux_amd64/fmt.a". So point at "pkg", not at pkg/<goos>_<goarch>.
+    # Tell the driver where the compiled stdlib is. go install puts it under
+    # rules_go's installsuffix for the build mode (<goos>_<goarch>, plus _race
+    # or _msan). The driver adds "<importpath>.a" to this path, for example
+    # ".../pkg/linux_amd64" + "/fmt.a".
     if stdlib_archive_dirs:
-        action_env["GOPACKAGESDRIVER_STDLIB_PKG_DIR"] = stdlib_archive_dirs[0].path
+        action_env["GOPACKAGESDRIVER_STDLIB_PKG_DIR"] = stdlib_archive_dirs[0].path + "/" + installsuffix(mode)
 
     return action_env
 
@@ -185,7 +193,7 @@ def _lint_shell_command(goroot, stdout, sarif, exit_code):
     # Fail with golangci-lint's exit code, and print the findings.
     return setup_temp_cache + setup_go_path + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; status=$?; " + copy_sarif + '; if [ "$status" -ne 0 ]; then cat ' + stdout.path + ' >&2; fi; exit "$status"'
 
-def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config, stdout, sarif, exit_code = None, options = [], mnemonic = _MNEMONIC):
+def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, mode, config, stdout, sarif, exit_code = None, options = [], mnemonic = _MNEMONIC):
     """Run golangci-lint on one Go package.
 
     Args:
@@ -195,6 +203,7 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
         pkg_info: the GoPkgInfo provider from go_pkg_info_aspect
         sdk: the rules_go GoSDK provider (gives GOROOT and the go binary)
         stdlib: the rules_go GoStdLib provider (the compiled standard library)
+        mode: the rules_go GoConfigInfo of the linted target's configuration
         config: the .golangci.yml config file
         stdout: output file for the human-readable report
         sarif: output file for the raw SARIF report (before path cleanup)
@@ -207,7 +216,7 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
     """
 
     # The standard library that rules_go compiled. It has one item: the "pkg"
-    # directory, laid out as pkg/<goos>_<goarch>/<importpath>.a.
+    # directory, laid out as pkg/<installsuffix>/<importpath>.a.
     # Each .a holds type info + machine code. The linter uses only the type info.
     # We cannot use sdk.libs: it is empty for Go >= 1.20.
     stdlib_archive_dirs = stdlib.libs.to_list()
@@ -232,7 +241,7 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
         # GOROOT is the directory of the SDK root file.
         command = _lint_shell_command(sdk.root_file.dirname, stdout, sarif, exit_code),
         arguments = [binary_args, golangci_args],
-        env = _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs),
+        env = _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs, mode),
         mnemonic = mnemonic,
         progress_message = "Linting %{label} with golangci-lint",
         tools = [executable, driver],
@@ -280,6 +289,7 @@ def _golangci_lint_aspect_impl(target, ctx):
     pkg_info = target[GoPkgInfo]
     go_sdk = ctx.toolchains[_GO_TOOLCHAIN].sdk
     compiled_stdlib = ctx.attr._go_stdlib[GoStdLib]
+    go_mode = ctx.attr._go_config[GoConfigInfo]
 
     lint_options = ctx.attr._options[LintOptionsInfo]
     report_files, lint_info = output_files(ctx.attr._mnemonic, target, ctx)
@@ -301,6 +311,7 @@ def _golangci_lint_aspect_impl(target, ctx):
         pkg_info,
         go_sdk,
         compiled_stdlib,
+        go_mode,
         ctx.file._config_file,
         report_files.human.out,
         raw_sarif,
@@ -351,6 +362,10 @@ def lint_golangci_lint_aspect(binary, config, rule_kinds = ["go_library", "go_bi
             "_go_stdlib": attr.label(
                 default = "@io_bazel_rules_go//:stdlib",
                 providers = [GoStdLib],
+            ),
+            "_go_config": attr.label(
+                default = "@io_bazel_rules_go//:go_config",
+                providers = [GoConfigInfo],
             ),
             "_rule_kinds": attr.string_list(
                 default = rule_kinds,
