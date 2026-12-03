@@ -52,3 +52,11 @@ jq_test(
     }]""",
     filter2 = ".",
 )
+
+# lib embeds a go_source target. go_source has no compiled package of its own,
+# so the aspect must not run golangci-lint on it (that fails: no package, no SARIF).
+golangci_lint_test(
+    name = "golangci_lint_embedded_go_source",
+    srcs = ["//test/srconly:lib"],
+    expected_exit_code = 0,
+)

@@ -25,7 +25,7 @@ driver (`//lint/private/gopackagesdriver_static`), which only reads those files.
 Requires rules_go >= 0.61.0 (for cgo test inputs).
 """
 
-load("@io_bazel_rules_go//go/private:providers.bzl", "GoStdLib")
+load("@io_bazel_rules_go//go/private:providers.bzl", "GoArchive", "GoStdLib")
 load("@io_bazel_rules_go//go/tools/gopackagesdriver:aspect.bzl", "GoPkgInfo", "go_pkg_info_aspect")
 load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OUTFILE_FORMAT", "SARIF_PARSER_TOOLCHAIN", "output_files", "should_visit")
 
@@ -385,6 +385,14 @@ def _golangci_lint_aspect_impl(target, ctx):
     lint_this_target = should_visit(ctx.rule, ctx.attr._rule_kinds)
 
     dep_fact_caches = _dep_fact_caches(ctx)
+
+    # go_pkg_info_aspect gives every target GoPkgInfo, but only a target with a
+    # GoArchive is a compiled package. A source-only target (go_source, used
+    # through `embed`) has no package for golangci-lint to load. Pass its
+    # dependencies' caches up, without running golangci-lint on it.
+    if GoArchive not in target:
+        return [GolangciFactsInfo(caches = dep_fact_caches)]
+
     dep_fact_cache_list = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = ctx.attr._mnemonic, suffix = "facts.imports"))
     _write_fact_cache_list(ctx, dep_fact_cache_list, dep_fact_caches)
     own_fact_cache = ctx.actions.declare_directory(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = ctx.attr._mnemonic, suffix = "facts.d"))
