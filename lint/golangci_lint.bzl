@@ -164,7 +164,7 @@ def _lint_shell_command(goroot, stdout, sarif, exit_code, fact_cache):
         goroot: GOROOT, relative to the execroot
         stdout: output file for the human-readable report
         sarif: output file for the raw SARIF report
-        exit_code: optional output file for the exit code; if None, the script fails on findings
+        exit_code: output file for the exit code
         fact_cache: struct(tool, dep_cache_list, dep_caches, own_cache)
 
     Returns:
@@ -196,13 +196,47 @@ def _lint_shell_command(goroot, stdout, sarif, exit_code, fact_cache):
 
     # $1 is the golangci-lint binary. After `shift`, "$@" is its arguments.
     # We do not use str.format, because its {} would clash with shell $@ and $?.
-    if exit_code:
-        # golangci-lint exits with 1 when it finds issues. Save the code; do not fail.
-        return setup_temp_cache + setup_go_path + setup_fact_cache + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; echo $? >" + exit_code.path + "; " + copy_sarif
+    # golangci-lint exits with 1 when it finds issues. Save the code; never fail
+    # here, or Bazel would throw away the fact cache (see _check_exit_code_action).
+    return setup_temp_cache + setup_go_path + setup_fact_cache + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; echo $? >" + exit_code.path + "; " + copy_sarif
 
-    # Fail with golangci-lint's exit code, and print the findings.
-    # Bazel then throws away all outputs of this action, also the fact cache.
-    return setup_temp_cache + setup_go_path + setup_fact_cache + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; status=$?; " + copy_sarif + '; if [ "$status" -ne 0 ]; then cat ' + stdout.path + ' >&2; fi; exit "$status"'
+def _check_exit_code_action(ctx, unchecked_stdout, unchecked_sarif, unchecked_exit_code, stdout, sarif, mnemonic):
+    """Fail the build if golangci-lint found issues (used with fail_on_violation).
+
+    We use two actions for one package:
+    1. The golangci-lint action. It never fails. It writes the reports and the
+       exit code to "unchecked" files, and it writes the fact cache.
+    2. This action. It copies the unchecked reports to the real report outputs,
+       reads the exit code, and fails if the code is not 0.
+
+    Bazel throws away all outputs of a failed action. Only this action can
+    fail, so the fact cache of action 1 always stays. Packages that depend on
+    this package can still use its facts, even when it has findings.
+
+    This action copies the reports, so Bazel must run it to get them. If
+    action 1 wrote the reports directly, nothing would need this action, and
+    it would never run.
+
+    Args:
+        ctx: aspect evaluation context
+        unchecked_stdout: the human-readable report from the golangci-lint action
+        unchecked_sarif: the raw SARIF report from the golangci-lint action
+        unchecked_exit_code: the exit code from the golangci-lint action
+        stdout: output file for the human-readable report
+        sarif: output file for the raw SARIF report
+        mnemonic: action name
+    """
+    check_args = ctx.actions.args()
+    check_args.add_all([unchecked_stdout, unchecked_sarif, unchecked_exit_code, stdout, sarif])
+    ctx.actions.run_shell(
+        inputs = [unchecked_stdout, unchecked_sarif, unchecked_exit_code],
+        outputs = [stdout, sarif],
+        # Print the findings on failure, so the failed action shows them.
+        command = 'cp "$1" "$4"; cp "$2" "$5"; status="$(cat "$3")"; if [ "$status" -ne 0 ]; then cat "$4" >&2; fi; exit "$status"',
+        arguments = [check_args],
+        mnemonic = mnemonic + "CheckExitCode",
+        progress_message = "Checking golangci-lint exit code for %{label}",
+    )
 
 def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config, stdout, sarif, exit_code = None, options = [], mnemonic = _MNEMONIC, *, fact_cache):
     """Run golangci-lint on one Go package.
@@ -217,7 +251,8 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
         config: the .golangci.yml config file
         stdout: output file for the human-readable report
         sarif: output file for the raw SARIF report (before path cleanup)
-        exit_code: optional output file for the exit code; if None, the action fails on findings
+        exit_code: optional output file for the exit code; if None, the build fails on
+            findings (through _check_exit_code_action)
         options: extra golangci-lint flags
         mnemonic: action name; use a different one for each differently configured aspect.
         fact_cache: struct(tool, dep_cache_list, dep_caches, own_cache).
@@ -244,9 +279,16 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
     binary_args = ctx.actions.args()
     binary_args.add(executable.path)
 
-    lint_outputs = [stdout, sarif, fact_cache.own_cache]
-    if exit_code:
-        lint_outputs.append(exit_code)
+    # Without exit_code, the build must fail on findings. golangci-lint writes
+    # to "unchecked" files, and _check_exit_code_action copies them to the real
+    # outputs, or fails.
+    check_exit_code = not exit_code
+    if check_exit_code:
+        run_stdout = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = ctx.label.name, mnemonic = mnemonic, suffix = "unchecked.out"))
+        run_sarif = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = ctx.label.name, mnemonic = mnemonic, suffix = "unchecked.sarif"))
+        run_exit_code = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = ctx.label.name, mnemonic = mnemonic, suffix = "unchecked.exit_code"))
+    else:
+        run_stdout, run_sarif, run_exit_code = stdout, sarif, exit_code
 
     ctx.actions.run_shell(
         # The dependency caches and their list, so the helper can read them.
@@ -258,9 +300,9 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
             ],
         ),
         # This package's cache is an output, so Bazel keeps it.
-        outputs = lint_outputs,
+        outputs = [run_stdout, run_sarif, run_exit_code, fact_cache.own_cache],
         # GOROOT is the directory of the SDK root file.
-        command = _lint_shell_command(sdk.root_file.dirname, stdout, sarif, exit_code, fact_cache),
+        command = _lint_shell_command(sdk.root_file.dirname, run_stdout, run_sarif, run_exit_code, fact_cache),
         arguments = [binary_args, golangci_args],
         env = _action_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs, fact_cache),
         mnemonic = mnemonic,
@@ -268,6 +310,9 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
         tools = [executable, driver, fact_cache.tool],
         toolchain = _DRIVER_TOOLCHAIN,
     )
+
+    if check_exit_code:
+        _check_exit_code_action(ctx, run_stdout, run_sarif, run_exit_code, stdout, sarif, mnemonic)
 
 def _normalize_sarif_action(ctx, raw_sarif, normalized_sarif):
     """Change the file paths in golangci-lint's SARIF to workspace-relative paths.
