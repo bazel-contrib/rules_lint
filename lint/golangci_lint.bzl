@@ -35,53 +35,26 @@ _MNEMONIC = "AspectRulesLintGolangciLint"
 _GO_TOOLCHAIN = "@io_bazel_rules_go//go:toolchain"
 _DRIVER_TOOLCHAIN = Label("//tools/toolchains:gopackagesdriver_toolchain_type")
 
-def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config, stdout, sarif, exit_code = None, options = [], mnemonic = _MNEMONIC):
-    """Run golangci-lint on one Go package.
+def _stage_pkg_metadata(ctx, pkg_info, mnemonic):
+    """Copy all package metadata files into one directory, so the driver can find them.
 
     Args:
         ctx: aspect evaluation context
-        executable: the golangci-lint binary
-        driver: our GOPACKAGESDRIVER binary
         pkg_info: the GoPkgInfo provider from go_pkg_info_aspect
-        sdk: the rules_go GoSDK provider (gives GOROOT and the go binary)
-        stdlib: the rules_go GoStdLib provider (the compiled standard library)
-        config: the .golangci.yml config file
-        stdout: output file for the human-readable report
-        sarif: output file for the raw SARIF report (before path cleanup)
-        exit_code: optional output file for the exit code; if None, the action fails on findings
-        options: extra golangci-lint flags
-        mnemonic: action name; use a different one for each differently configured aspect.
+        mnemonic: action name
 
     Returns:
-        nothing; declares the lint action.
+        the directory with all .pkg.json files.
     """
 
     # Package metadata (.pkg.json) for this package and all its dependencies.
     pkg_metadata_files = pkg_info.pkg_json_files
 
-    # Type info (.x) for all dependencies. The linter reads these, so it does
-    # not need to type-check dependency sources.
-    pkg_type_info_files = pkg_info.export_files
-
-    # Go files the compiler really reads, for this package and all its
-    # dependencies. Includes generated files and cgo output.
-    # Some analyzers (for example printf) must read dependency code to learn
-    # "facts" about it. The cache starts empty on every run, so they need the
-    # dependency sources each time.
-    go_source_files = pkg_info.compiled_go_files
-
     # One metadata file that describes every standard library package.
+    # Include it. Without it, the driver does not know any stdlib package
+    # (fmt, encoding/xml, ...).
     stdlib_pkg_metadata_files = [pkg_info.stdlib_json_file] if pkg_info.stdlib_json_file else []
 
-    # The standard library that rules_go compiled. It has one item: the "pkg"
-    # directory, laid out as pkg/<goos>_<goarch>/<importpath>.a.
-    # Each .a holds type info + machine code. The linter uses only the type info.
-    # We cannot use sdk.libs: it is empty for Go >= 1.20.
-    stdlib_archive_dirs = stdlib.libs.to_list()
-
-    # Copy all metadata files into one directory, so the driver can find them.
-    # Include the stdlib file. Without it, the driver does not know any stdlib
-    # package (fmt, encoding/xml, ...).
     all_pkg_metadata_files = depset(direct = stdlib_pkg_metadata_files, transitive = [pkg_metadata_files])
     pkg_metadata_dir = ctx.actions.declare_directory(OUTFILE_FORMAT.format(label = ctx.label.name, mnemonic = mnemonic, suffix = "pkgjson.d"))
     copy_args = ctx.actions.args()
@@ -95,15 +68,20 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
         mnemonic = mnemonic + "Stage",
         progress_message = "Staging Go package metadata for %{label}",
     )
+    return pkg_metadata_dir
 
-    # GOROOT is the directory of the SDK root file.
-    goroot = sdk.root_file.dirname
+def _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs):
+    """Environment variables that tell the driver and Go where everything is.
 
-    golangci_args = ctx.actions.args()
-    golangci_args.add("run")
-    golangci_args.add("--config", config.path)
-    golangci_args.add_all(options)
+    Args:
+        ctx: aspect evaluation context
+        driver: our GOPACKAGESDRIVER binary
+        pkg_metadata_dir: the directory from _stage_pkg_metadata
+        stdlib_archive_dirs: the compiled stdlib (a list with the "pkg" directory)
 
+    Returns:
+        a dict of environment variables for the lint action.
+    """
     action_env = {
         "GOPACKAGESDRIVER": driver.path,
         "GOPACKAGESDRIVER_JSON_DIR": pkg_metadata_dir.path,
@@ -128,15 +106,56 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
     if stdlib_archive_dirs:
         action_env["GOPACKAGESDRIVER_STDLIB_PKG_DIR"] = stdlib_archive_dirs[0].path
 
-    # Every file the action can see in the sandbox.
+    return action_env
+
+def _lint_inputs(pkg_info, sdk, driver, config, pkg_metadata_dir, stdlib_archive_dirs):
+    """Every file the lint action can see in the sandbox.
+
+    Args:
+        pkg_info: the GoPkgInfo provider from go_pkg_info_aspect
+        sdk: the rules_go GoSDK provider
+        driver: our GOPACKAGESDRIVER binary
+        config: the .golangci.yml config file
+        pkg_metadata_dir: the directory from _stage_pkg_metadata
+        stdlib_archive_dirs: the compiled stdlib (a list with the "pkg" directory)
+
+    Returns:
+        a depset of input files.
+    """
+
+    # Type info (.x) for all dependencies. The linter reads these, so it does
+    # not need to type-check dependency sources.
+    pkg_type_info_files = pkg_info.export_files
+
+    # Go files the compiler really reads, for this package and all its
+    # dependencies. Includes generated files and cgo output.
+    # Some analyzers (for example printf) must read dependency code to learn
+    # "facts" about it. The cache starts empty on every run, so they need the
+    # dependency sources each time.
+    go_source_files = pkg_info.compiled_go_files
+
     # The metadata files come in only through pkg_metadata_dir: the driver
     # reads that directory, never the original files.
-    lint_inputs = depset(
+    return depset(
         direct = [pkg_metadata_dir, driver, config, sdk.root_file] + stdlib_archive_dirs,
         transitive = [pkg_type_info_files, go_source_files, pkg_info.stdlib_cache_dir, sdk.srcs, sdk.headers, sdk.tools, sdk.libs, depset([sdk.go])],
     )
 
-    lint_outputs = [stdout, sarif]
+def _lint_shell_command(goroot, stdout, sarif, exit_code):
+    """Build the shell script: temp cache, Go path, run golangci-lint, copy SARIF.
+
+    The script expects $1 to be the golangci-lint binary, and the rest of the
+    arguments to be golangci-lint's own arguments.
+
+    Args:
+        goroot: GOROOT, relative to the execroot
+        stdout: output file for the human-readable report
+        sarif: output file for the raw SARIF report
+        exit_code: optional output file for the exit code; if None, the script fails on findings
+
+    Returns:
+        the shell script as one string.
+    """
 
     # Give each action its own new, empty cache and temp directory.
     # A shared /tmp would leak cache state between actions. golangci-lint also
@@ -161,21 +180,59 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
     # We do not use str.format, because its {} would clash with shell $@ and $?.
     if exit_code:
         # golangci-lint exits with 1 when it finds issues. Save the code; do not fail.
-        shell_command = setup_temp_cache + setup_go_path + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; echo $? >" + exit_code.path + "; " + copy_sarif
-        lint_outputs.append(exit_code)
-    else:
-        # Fail with golangci-lint's exit code, and print the findings.
-        shell_command = setup_temp_cache + setup_go_path + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; status=$?; " + copy_sarif + '; if [ "$status" -ne 0 ]; then cat ' + stdout.path + ' >&2; fi; exit "$status"'
+        return setup_temp_cache + setup_go_path + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; echo $? >" + exit_code.path + "; " + copy_sarif
+
+    # Fail with golangci-lint's exit code, and print the findings.
+    return setup_temp_cache + setup_go_path + set_sarif_path + 'bin="$1"; shift; ' + run_golangci_lint + "; status=$?; " + copy_sarif + '; if [ "$status" -ne 0 ]; then cat ' + stdout.path + ' >&2; fi; exit "$status"'
+
+def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config, stdout, sarif, exit_code = None, options = [], mnemonic = _MNEMONIC):
+    """Run golangci-lint on one Go package.
+
+    Args:
+        ctx: aspect evaluation context
+        executable: the golangci-lint binary
+        driver: our GOPACKAGESDRIVER binary
+        pkg_info: the GoPkgInfo provider from go_pkg_info_aspect
+        sdk: the rules_go GoSDK provider (gives GOROOT and the go binary)
+        stdlib: the rules_go GoStdLib provider (the compiled standard library)
+        config: the .golangci.yml config file
+        stdout: output file for the human-readable report
+        sarif: output file for the raw SARIF report (before path cleanup)
+        exit_code: optional output file for the exit code; if None, the action fails on findings
+        options: extra golangci-lint flags
+        mnemonic: action name; use a different one for each differently configured aspect.
+
+    Returns:
+        nothing; declares the lint action.
+    """
+
+    # The standard library that rules_go compiled. It has one item: the "pkg"
+    # directory, laid out as pkg/<goos>_<goarch>/<importpath>.a.
+    # Each .a holds type info + machine code. The linter uses only the type info.
+    # We cannot use sdk.libs: it is empty for Go >= 1.20.
+    stdlib_archive_dirs = stdlib.libs.to_list()
+
+    pkg_metadata_dir = _stage_pkg_metadata(ctx, pkg_info, mnemonic)
+
+    golangci_args = ctx.actions.args()
+    golangci_args.add("run")
+    golangci_args.add("--config", config.path)
+    golangci_args.add_all(options)
 
     binary_args = ctx.actions.args()
     binary_args.add(executable.path)
 
+    lint_outputs = [stdout, sarif]
+    if exit_code:
+        lint_outputs.append(exit_code)
+
     ctx.actions.run_shell(
-        inputs = lint_inputs,
+        inputs = _lint_inputs(pkg_info, sdk, driver, config, pkg_metadata_dir, stdlib_archive_dirs),
         outputs = lint_outputs,
-        command = shell_command,
+        # GOROOT is the directory of the SDK root file.
+        command = _lint_shell_command(sdk.root_file.dirname, stdout, sarif, exit_code),
         arguments = [binary_args, golangci_args],
-        env = action_env,
+        env = _driver_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs),
         mnemonic = mnemonic,
         progress_message = "Linting %{label} with golangci-lint",
         tools = [executable, driver],
