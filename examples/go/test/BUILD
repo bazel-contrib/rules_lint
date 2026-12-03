@@ -17,8 +17,9 @@ golangci_lint_test(
     expected_exit_code = 0,
 )
 
-# Every lint action starts with an empty private cache. Exit 1 alone cannot
-# distinguish the expected printf finding from a false undefined-symbol error.
+# consumer calls relay's printf wrapper. relay's printf facts come from its own
+# fact cache. Exit 1 alone cannot distinguish the expected printf finding from a
+# false undefined-symbol error.
 golangci_lint_facts_test(
     name = "golangci_lint_cross_package_facts",
     srcs = ["//test/analyzerfacts/consumer"],
