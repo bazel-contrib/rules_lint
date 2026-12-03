@@ -129,9 +129,11 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
         action_env["GOPACKAGESDRIVER_STDLIB_PKG_DIR"] = stdlib_archive_dirs[0].path
 
     # Every file the action can see in the sandbox.
+    # The metadata files come in only through pkg_metadata_dir: the driver
+    # reads that directory, never the original files.
     lint_inputs = depset(
-        direct = [pkg_metadata_dir, driver, config, sdk.root_file] + stdlib_pkg_metadata_files + stdlib_archive_dirs,
-        transitive = [pkg_metadata_files, pkg_type_info_files, go_source_files, pkg_info.stdlib_cache_dir, sdk.srcs, sdk.headers, sdk.tools, sdk.libs, depset([sdk.go])],
+        direct = [pkg_metadata_dir, driver, config, sdk.root_file] + stdlib_archive_dirs,
+        transitive = [pkg_type_info_files, go_source_files, pkg_info.stdlib_cache_dir, sdk.srcs, sdk.headers, sdk.tools, sdk.libs, depset([sdk.go])],
     )
 
     lint_outputs = [stdout, sarif]
