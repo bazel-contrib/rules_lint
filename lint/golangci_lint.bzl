@@ -63,7 +63,10 @@ def _stage_pkg_metadata(ctx, pkg_info, mnemonic):
     ctx.actions.run_shell(
         inputs = all_pkg_metadata_files,
         outputs = [pkg_metadata_dir],
-        command = 'dir="$1"; shift; mkdir -p "$dir"; for f in "$@"; do dest="$dir/$(basename "$f")"; cp -f "$f" "$dest"; chmod u+w "$dest"; done',
+        # Packages with the same target name (e.g. golang.org/x/text's language
+        # and internal/language) share a basename. Number the later ones so
+        # neither overwrites the other; unique basenames are kept as they are.
+        command = 'dir="$1"; shift; mkdir -p "$dir"; for f in "$@"; do name="$(basename "$f")"; dest="$dir/$name"; i=1; while [ -e "$dest" ]; do i=$((i+1)); dest="$dir/$i-$name"; done; cp "$f" "$dest"; chmod u+w "$dest"; done',
         arguments = [copy_args],
         mnemonic = mnemonic + "Stage",
         progress_message = "Staging Go package metadata for %{label}",
