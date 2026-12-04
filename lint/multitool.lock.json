@@ -84,41 +84,41 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.aarch64.tar.xz",
-        "file": "shellcheck-v0.11.0/shellcheck",
-        "sha256": "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.xz",
+        "file": "shellcheck-v0.12.0/shellcheck",
+        "sha256": "ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz",
-        "file": "shellcheck-v0.11.0/shellcheck",
-        "sha256": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz",
+        "file": "shellcheck-v0.12.0/shellcheck",
+        "sha256": "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.aarch64.tar.xz",
-        "file": "shellcheck-v0.11.0/shellcheck",
-        "sha256": "56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.xz",
+        "file": "shellcheck-v0.12.0/shellcheck",
+        "sha256": "4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.x86_64.tar.xz",
-        "file": "shellcheck-v0.11.0/shellcheck",
-        "sha256": "3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.x86_64.tar.xz",
+        "file": "shellcheck-v0.12.0/shellcheck",
+        "sha256": "31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a",
         "os": "macos",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.zip",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.zip",
         "file": "shellcheck.exe",
-        "sha256": "8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e",
+        "sha256": "42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507",
         "os": "windows",
         "cpu": "x86_64"
       }
@@ -128,41 +128,41 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-aarch64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.1.0/ty-aarch64-unknown-linux-musl.tar.gz",
         "file": "ty-aarch64-unknown-linux-musl/ty",
-        "sha256": "2be9d7707d52d32bdb18afd93a8edfdc52793059452ad42c1a6bad67b79aff80",
+        "sha256": "8e9a2c5d24f5b307cf147d27e395949b1763078963ccfda6184b6c53deb44dba",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-x86_64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.1.0/ty-x86_64-unknown-linux-musl.tar.gz",
         "file": "ty-x86_64-unknown-linux-musl/ty",
-        "sha256": "af73283fdc6b9cfdbf16059774de177f008c20abd85c053bec7ce42838da6553",
+        "sha256": "8e509dbf97207fa1cf58641b7ab521e82d94c4577e64c2c2fab78001c5f85a70",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.1.0/ty-aarch64-apple-darwin.tar.gz",
         "file": "ty-aarch64-apple-darwin/ty",
-        "sha256": "f079c77308f52972380c5dced1acf0b3b8d4dcd258c5b51d1fd6711c4b1524f2",
+        "sha256": "851da936d2215a7337607d92bff755d54f31064c1aabd14493b09f520b00306b",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-x86_64-apple-darwin.tar.gz",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.1.0/ty-x86_64-apple-darwin.tar.gz",
         "file": "ty-x86_64-apple-darwin/ty",
-        "sha256": "106fabb17e5b9dc031b2232082a773f3e036f1e4ee6e593d022597302d099085",
+        "sha256": "ca55cda4d53fbc120570770d09533aca2bffe21a95f0ca4a0a6674fb09f08381",
         "os": "macos",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ty/releases/download/0.0.115/ty-x86_64-pc-windows-msvc.zip",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.1.0/ty-x86_64-pc-windows-msvc.zip",
         "file": "ty.exe",
-        "sha256": "50bb8cf240e7a4627c9e3608ae2868ccf46142e68f2449aeb59df0287e0e8911",
+        "sha256": "cc813cf1a44aab0e331010712cb805837ea8c670f8e3123cc84a69902c2d401b",
         "os": "windows",
         "cpu": "x86_64"
       }
