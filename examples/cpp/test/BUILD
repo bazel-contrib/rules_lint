@@ -26,6 +26,12 @@ clang_tidy_test(
     expected_exit_code = 0,
 )
 
+clang_tidy_test(
+    name = "clang_tidy_resource_dir",
+    srcs = ["//src:resource_dir_check"],
+    expected_exit_code = 0,
+)
+
 cppcheck_test(
     name = "cppcheck",
     srcs = ["//src:hello_cc"],

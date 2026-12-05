@@ -17,6 +17,17 @@ cc_library(
     copts = ["-stdlib=libc++"],
 )
 
+cc_library(
+    name = "resource_dir_check",
+    srcs = ["resource_dir_check.cpp"],
+    # Clang's builtin headers come from <resource-dir>/include.
+    copts = ["-resource-dir=src/resource_dir"],
+    # Only linted by //test:clang_tidy_resource_dir: the stand-in resource
+    # directory has no other builtin headers, and GCC rejects -resource-dir.
+    tags = ["manual"],
+    textual_hdrs = ["resource_dir/include/stddef.h"],
+)
+
 filegroup(
     name = "all",
     srcs = [
