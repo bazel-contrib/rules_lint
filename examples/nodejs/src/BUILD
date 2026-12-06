@@ -1,10 +1,12 @@
-load("@rules_lint//format:defs.bzl", "format_test")
 load("@aspect_rules_swc//swc:defs.bzl", "swc")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
 load("@bazel_skylib//lib:partial.bzl", "partial")
-load("//tools/lint:linters.bzl", "eslint_test")
+load("@rules_lint//format:defs.bzl", "format_test")
+load("//tools/lint:linters.bzl", "eslint_test", "oxlint_test")
 
 package(default_visibility = ["//visibility:public"])
+
+exports_files(["oxlint-typed.json"])
 
 ts_config(
     name = "tsconfig",
@@ -27,6 +29,18 @@ filegroup(
     name = "less",
     srcs = ["hello.less"],
     tags = ["lint-with-stylelint"],
+)
+
+filegroup(
+    name = "oxlint_fixable",
+    srcs = ["oxlint-fixable.ts"],
+    tags = ["lint-with-oxlint"],
+)
+
+oxlint_test(
+    name = "oxlint_fixable_test",
+    srcs = [":oxlint_fixable"],
+    expected_exit_code = 1,
 )
 
 filegroup(
@@ -58,6 +72,7 @@ ts_project(
         swc,
         swcrc = "//:.swcrc",
     ),
+    tsconfig = ":tsconfig",
     deps = [
         ":ts_dep",
         "//:node_modules/dayjs",
@@ -67,7 +82,7 @@ ts_project(
 # Regression test for https://github.com/aspect-build/rules_lint/issues/368
 eslint_test(
     name = "eslint_empty_report",
-    srcs = [":ts"],
+    srcs = [":ts_dep"],
 )
 
 format_test(
@@ -76,6 +91,6 @@ format_test(
         "(special_char)/[square]/hello.md",
         "(special_char)/[square]/hello.ts",
     ],
-    javascript = ":prettier",
-    markdown = ":prettier",
+    javascript = "//tools/format:prettier",
+    markdown = "//tools/format:prettier",
 )

@@ -11,8 +11,8 @@ e.g. using llvm_toolchain:
 ```starlark
 native_binary(
     name = "clang_tidy",
-    src = "@llvm_toolchain_llvm//:bin/clang-tidy"
-    out = "clang_tidy",
+    src = "@llvm_toolchain_llvm//:bin/clang-tidy",
+    out = "clang-tidy",
 )
 ```
 
@@ -20,10 +20,14 @@ e.g as native binary:
 ```starlark
 native_binary(
     name = "clang_tidy",
-    src = "clang-tidy.exe"
-    out = "clang_tidy",
+    src = "clang-tidy.exe",
+    out = "clang-tidy.exe",
 )
 ```
+
+Keep the executable filename `clang-tidy` (`clang-tidy.exe` on Windows).
+Combined LLVM drivers may use that name to select the tool to run; the Bazel
+target can still be named `clang_tidy`.
 
 Finally, create the linter aspect, typically in `tools/lint/linters.bzl`:
 
@@ -31,7 +35,7 @@ Finally, create the linter aspect, typically in `tools/lint/linters.bzl`:
 load("@rules_lint//lint:clang_tidy.bzl", "lint_clang_tidy_aspect")
 
 clang_tidy = lint_clang_tidy_aspect(
-    binary = Label("//path/to:clang-tidy"),
+    binary = Label("//path/to:clang_tidy"),
     configs = [Label("//path/to:.clang-tidy")],
 )
 ```
@@ -41,7 +45,10 @@ load("@bazel_skylib//rules/directory:providers.bzl", "DirectoryInfo")
 load("@bazel_tools//tools/build_defs/cc:action_names.bzl", "ACTION_NAMES")
 load("@bazel_tools//tools/cpp:toolchain_utils.bzl", "find_cpp_toolchain")
 load("@rules_cc//cc:defs.bzl", "CcInfo", "cc_common")
+load("//lint/private:clang_tidy_flags.bzl", "update_flag")
+load("//lint/private:gcc_includes.bzl", "with_gcc_builtin_includes_last")
 load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER_TOOLCHAIN", "OUTFILE_FORMAT", "noop_lint_action", "output_files", "parse_to_sarif_action", "patch_and_output_files", "should_visit")
+load("//lint/private:macos_sdk.bzl", "macos_sysroot_args")
 load("//lint/private:patcher_action.bzl", "patcher_attrs", "run_patcher")
 
 _COREUTILS_TOOLCHAIN = Label("@bazel_lib//lib:coreutils_toolchain_type")
@@ -100,57 +107,20 @@ def _toolchain_flags(ctx, user_flags, action_name = ACTION_NAMES.cpp_compile):
     )
     return flags
 
-def _update_flag(flag):
-    # update from MSVC C++ standard to clang C++ standard
-    unsupported_flags = [
-        "-fno-canonical-system-headers",
-        "-fstack-usage",
-        "/nologo",
-        "/COMPILER_MSVC",
-        "/showIncludes",
-        "/experimental:external",
-    ]
-    unsupported_prefixes = [
-        "/wd",
-        "-W",
-        "/W",
-        "/external",
-    ]
-    if (flag in unsupported_flags):
-        return []
-    for prefix in unsupported_prefixes:
-        if flag.startswith(prefix):
-            return []
-
-    flags = [flag]
-
-    # remap MSVC flags to clang-style
-    if (flag.startswith("/std:")):
-        # remap c++ standard to clang
-        flags = ["-std=" + flag.removeprefix("/std:")]
-    elif (flag.startswith("/D")):
-        # remap defines
-        flags = ["-" + flag[1:]]
-    elif (flag.startswith("/FI")):
-        flags = ["-include", flag.removeprefix("/FI")]
-    elif (flag.startswith("/I")):
-        flags = ["-iquote", flag.removeprefix("/I")]
-    elif (flag in ["/MD", "/MDd", "/MT", "/MTd"]):
-        # mimic microsoft's behaviour and add a define
-        flags = ["-D_MT"]
-    elif (flag.startswith("/")):
-        # strip all other microsoft params
-        return []
-    return flags
-
 def _safe_flags(ctx, flags):
     # Some flags might be used by GCC/MSVC, but not understood by Clang.
     # Remap or remove them here, to allow users to run clang-tidy, without having
     # a clang toolchain configured (that would produce a good command line with --compiler clang)
     safe_flags = []
     skipped_flags = []
-    for flag in flags:
-        updated = _update_flag(flag)
+
+    # MSVC-style options only come with a toolchain that targets Windows. A
+    # caller of clang_tidy_action whose ctx has no `_windows_constraint`
+    # attribute keeps the MSVC handling on every target.
+    windows = getattr(ctx.attr, "_windows_constraint", None)
+    msvc = windows == None or ctx.target_platform_has_constraint(windows[platform_common.ConstraintValueInfo])
+    for flag in with_gcc_builtin_includes_last(flags):
+        updated = update_flag(flag, msvc)
         if (any(updated)):
             safe_flags.extend(updated)
         elif (ctx.attr._verbose):
@@ -280,10 +250,12 @@ def _get_compiler_args(ctx, compilation_context, srcs):
     sources_are_cxx = _is_cxx(srcs[0])
     if (sources_are_cxx):
         user_flags = ctx.fragments.cpp.cxxopts + ctx.fragments.cpp.copts
-        args.extend(_safe_flags(ctx, _toolchain_flags(ctx, user_flags, ACTION_NAMES.cpp_compile) + rule_flags) + ["-xc++"])
+        flags = _toolchain_flags(ctx, user_flags, ACTION_NAMES.cpp_compile) + rule_flags
+        args.extend(_safe_flags(ctx, flags) + ["-xc++"])
     else:
         user_flags = ctx.fragments.cpp.copts
-        args.extend(_safe_flags(ctx, _toolchain_flags(ctx, user_flags, ACTION_NAMES.c_compile) + rule_flags) + ["-xc"])
+        flags = _toolchain_flags(ctx, user_flags, ACTION_NAMES.c_compile) + rule_flags
+        args.extend(_safe_flags(ctx, flags) + ["-xc"])
 
     # add defines
     for define in compilation_context.defines.to_list():
@@ -303,6 +275,23 @@ def _get_compiler_args(ctx, compilation_context, srcs):
     args.extend(_prefixed(compilation_context.quote_includes.to_list(), "-iquote"))
     args.extend(_prefixed(compilation_context.system_includes.to_list(), _angle_includes_option(ctx)))
     args.extend(_prefixed(compilation_context.external_includes.to_list(), "-isystem"))
+
+    # clang-tidy runs as its own action, so a hermetic clang-tidy (e.g. from
+    # toolchains_llvm) resolves its own libc++/builtins by binary-relative
+    # search, but not the macOS SDK platform headers (wchar.h, stdlib.h,
+    # math.h) that libc++ pulls in via #include_next. Pass -isysroot at the SDK
+    # root so the frontend locates them, rather than injecting individual
+    # include dirs that risk mixing incompatible header versions
+    # (https://github.com/llvm/llvm-project/issues/63890).
+    # macOS-only. A sysroot that the toolchain, the command line or the target
+    # already pins wins; macos_sysroot_args has the rules. A caller of
+    # clang_tidy_action whose ctx has no `_macos_constraint` attribute gets no
+    # sysroot.
+    macos = getattr(ctx.attr, "_macos_constraint", None)
+    if macos != None and ctx.target_platform_has_constraint(macos[platform_common.ConstraintValueInfo]):
+        cc_toolchain = find_cpp_toolchain(ctx)
+        args.extend(macos_sysroot_args(flags, cc_toolchain.sysroot, cc_toolchain.built_in_include_directories))
+
     return args
 
 def clang_tidy_action(ctx, compilation_context, executable, srcs, stdout, exit_code, patch = None, args = []):
@@ -420,7 +409,16 @@ def _clang_tidy_aspect_impl(target, ctx):
 
         # TODO(alex): if we run with --fix, this will report the issues that were fixed. Does a machine reader want to know about them?
         raw_machine_report = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name + "_rules_lint/" + file.short_path, mnemonic = _MNEMONIC, suffix = "raw_machine_report"))
-        clang_tidy_action(ctx, compilation_context, ctx.executable, [file], raw_machine_report, output.machine.exit_code, args = ctx.attr._args)
+        if human_args == ctx.attr._args and not hasattr(output, "patch"):
+            # Identical invocations produce the same report and exit code. Reuse
+            # the human action through symlinks, including machine-only builds.
+            ctx.actions.symlink(output = raw_machine_report, target_file = output.human.out)
+            if output.machine.exit_code:
+                ctx.actions.symlink(output = output.machine.exit_code, target_file = output.human.exit_code)
+        else:
+            # Color and --fix change the human report; SARIF needs the original,
+            # uncolored diagnostics, so those invocations must stay separate.
+            clang_tidy_action(ctx, compilation_context, ctx.executable, [file], raw_machine_report, output.machine.exit_code, args = ctx.attr._args)
         parse_to_sarif_action(ctx, _MNEMONIC, raw_machine_report, output.machine.out)
     return [info]
 
@@ -446,8 +444,8 @@ def lint_clang_tidy_aspect(
             ```starlark
             native_binary(
                 name = "clang_tidy",
-                src = "clang-tidy.exe"
-                out = "clang_tidy",
+                src = "clang-tidy.exe",
+                out = "clang-tidy.exe",
             )
             ```
         configs: labels of the .clang-tidy files to make available to clang-tidy's config search. These may be
@@ -518,6 +516,8 @@ def lint_clang_tidy_aspect(
                 cfg = "exec",
             ),
             "_cc_toolchain": attr.label(default = Label("@bazel_tools//tools/cpp:current_cc_toolchain")),
+            "_macos_constraint": attr.label(default = Label("@platforms//os:macos")),
+            "_windows_constraint": attr.label(default = Label("@platforms//os:windows")),
             "_rule_kinds": attr.string_list(
                 default = rule_kinds,
             ),
