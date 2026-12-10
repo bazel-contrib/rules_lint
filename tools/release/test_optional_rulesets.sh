@@ -13,7 +13,8 @@ if grep -E 'rules_(rust|scala)@' "$graph"; then
 fi
 
 bazel "$@" build @rules_lint_rulesets//:rust @rules_lint_rulesets//:scala
+execution_root="$(bazel "$@" info execution_root)"
 for language in rust scala; do
   adapter="$(bazel "$@" cquery --output=files "@rules_lint_rulesets//:${language}")"
-  grep -x "rules_${language} = None" "$adapter"
+  grep -x "rules_${language} = None" "$execution_root/$adapter"
 done
