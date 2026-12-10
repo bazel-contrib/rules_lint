@@ -81,6 +81,7 @@ jobs:
           sdk="$(xcrun --show-sdk-path)"
           bazel test --test_output=errors --copt=-isysroot --copt="$sdk" //test:clang_tidy_stdlib
           bazel test --test_output=errors --copt="-isysroot$sdk" //test:clang_tidy_stdlib
+          bazel test --test_output=errors //test:clang_tidy_resource_dir
 
       - name: Test published Go tools
         env:
