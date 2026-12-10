@@ -91,7 +91,6 @@ jobs:
       draft: true
   publish:
     needs: [tag, release]
-    if: ${{ needs.tag.outputs.prerelease == 'false' }}
     permissions:
       id-token: write
       attestations: write
@@ -122,8 +121,7 @@ jobs:
       publish_token: ${{ secrets.BCR_PUBLISH_TOKEN }}
   finalize:
     needs: [release, publish]
-    # Publish the draft release once all uploads are done. Run when release
-    # succeeded and publish either succeeded or was skipped (pre-releases).
+    # Publish the draft release once the release and BCR uploads are complete.
     if: |
       always() &&
       !cancelled() &&
@@ -143,7 +141,7 @@ jobs:
             --repo "${{ github.repository }}"
   open-bcr-pr:
     needs: [tag, publish, finalize]
-    if: ${{ needs.tag.outputs.prerelease == 'false' && needs.publish.result == 'success' && needs.finalize.result == 'success' }}
+    if: ${{ needs.publish.result == 'success' && needs.finalize.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag_name }}
