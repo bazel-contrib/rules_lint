@@ -1,7 +1,6 @@
 "Bazel dependencies for Scala formatting example"
 
 bazel_dep(name = "rules_lint")
-bazel_dep(name = "rules_lint_scala")
 bazel_dep(name = "protobuf", version = "36.2")
 bazel_dep(name = "rules_java", version = "9.9.0")
 bazel_dep(name = "rules_jvm_external", version = "7.2")
@@ -12,19 +11,17 @@ local_path_override(
     path = "../..",
 )
 
-local_path_override(
-    module_name = "rules_lint_scala",
-    path = "../../lint/scala",
-)
+lint_rulesets = use_extension("@rules_lint//lint:extensions.bzl", "rulesets")
+lint_rulesets.scala(rules_scala = "@rules_scala")
 
 maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
 maven.install(
     artifacts = ["org.scalameta:scalafmt-cli_2.13:3.7.14"],
+    fail_if_repin_required = True,
     known_contributing_modules = [
         "",
         "protobuf",
     ],
-    fail_if_repin_required = True,
     lock_file = "@//:maven_install.json",
     repositories = [
         "https://repo1.maven.org/maven2",

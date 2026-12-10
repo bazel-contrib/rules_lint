@@ -132,7 +132,10 @@ def run(root, folder, checks):
             ],
             "integration": [["bats", "./test"]],
             # Build non-test targets too; release-only targets are tagged manual.
-            "test": [["bazel", "test", "--config=ci", "--test_output=errors", "//..."]],
+            "test": [
+                ["bazel", "test", "--config=ci", "--test_output=errors", "//..."],
+                ["bash", "tools/release/test_optional_rulesets.sh"],
+            ],
         }
         failed = False
         for check in checks:

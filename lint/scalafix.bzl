@@ -5,7 +5,14 @@ See https://scalacenter.github.io/scalafix/
 
 Typical usage:
 
-First, fetch scalafix using rules_jvm_external in your MODULE.bazel:
+First, select the rules_scala repository that builds your Scala targets in MODULE.bazel:
+
+```starlark
+lint_rulesets = use_extension("@rules_lint//lint:extensions.bzl", "rulesets")
+lint_rulesets.scala(rules_scala = "@rules_scala")
+```
+
+Then fetch scalafix using rules_jvm_external in your MODULE.bazel:
 
 ```starlark
 maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
@@ -41,7 +48,7 @@ java_binary(
 Finally, create the linter aspect, typically in `tools/lint/linters.bzl`:
 
 ```starlark
-load("@rules_lint_scala//lint:scalafix.bzl", "lint_scalafix_aspect")
+load("@rules_lint//lint:scalafix.bzl", "lint_scalafix_aspect")
 
 scalafix = lint_scalafix_aspect(
     binary = Label("//tools/lint:scalafix"),
@@ -84,10 +91,10 @@ Note: rewrite-only rules emit diffs. The SARIF output uses a generic warning at 
 hunk start line, which is sufficient for CI but less detailed than the human report.
 """
 
+load("@rules_java//java:defs.bzl", "JavaInfo")
 load("@rules_lint//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER_TOOLCHAIN", "OUTFILE_FORMAT", "filter_srcs", "noop_lint_action", "output_files", "parse_to_sarif_action", "patch_and_output_files", "should_visit")
 load("@rules_lint//lint/private:patcher_action.bzl", "patcher_attrs", "run_patcher")
-load("@rules_java//java:defs.bzl", "JavaInfo")
-load("@rules_scala//scala:semanticdb_provider.bzl", "SemanticdbInfo")
+load("@rules_lint_rulesets//:scala.bzl", "rules_scala")
 
 _MNEMONIC = "AspectRulesLintScalafix"
 
@@ -106,7 +113,7 @@ def scalafix_action(ctx, executable, srcs, config, stdout, exit_code = None, arg
         patch: output file for patch (optional). If provided, uses run_patcher for fix mode.
         classpath: For semantic rules - transitive compile classpath (list of jars)
     """
-    scala_toolchain = ctx.toolchains["@rules_scala//scala:toolchain_type"]
+    scala_toolchain = ctx.toolchains[rules_scala.toolchain_type]
 
     action_args = ctx.actions.args()
     action_args.add_all(args)
@@ -184,7 +191,7 @@ def _scalafix_aspect_impl(target, ctx):
     # Semantic mode: collect classpath and semanticdb metadata
     classpath = None
 
-    if ctx.attr._semantic and JavaInfo in target and SemanticdbInfo in target and target[SemanticdbInfo].semanticdb_enabled:
+    if ctx.attr._semantic and JavaInfo in target and rules_scala.SemanticdbInfo in target and target[rules_scala.SemanticdbInfo].semanticdb_enabled:
         # Access classpath from JavaInfo (like spotbugs)
         classpath = target[JavaInfo].transitive_compile_time_jars.to_list()
 
@@ -193,7 +200,7 @@ def _scalafix_aspect_impl(target, ctx):
             if jar not in classpath:
                 classpath.insert(0, jar)
 
-        semanticdb_info = target[SemanticdbInfo]
+        semanticdb_info = target[rules_scala.SemanticdbInfo]
         if not semanticdb_info.is_bundled_in_jar and semanticdb_info.target_root:
             fail("Scalafix semantic mode requires semanticdb_bundle_in_jar = True. The SemanticDB target root is not accessible from sandboxed actions.")
 
@@ -243,6 +250,12 @@ def lint_scalafix_aspect(binary, config, rule_kinds = ["scala_library", "scala_b
     Returns:
         An aspect definition for scalafix
     """
+    if not rules_scala:
+        fail("""lint_scalafix_aspect needs the rules_scala repository that builds your Scala targets. Add to MODULE.bazel:
+
+lint_rulesets = use_extension("@rules_lint//lint:extensions.bzl", "rulesets")
+lint_rulesets.scala(rules_scala = "@rules_scala")
+""")
     return aspect(
         implementation = _scalafix_aspect_impl,
         attrs = patcher_attrs | {
@@ -271,6 +284,6 @@ def lint_scalafix_aspect(binary, config, rule_kinds = ["scala_library", "scala_b
         },
         toolchains = [
             OPTIONAL_SARIF_PARSER_TOOLCHAIN,
-            "@rules_scala//scala:toolchain_type",
+            rules_scala.toolchain_type,
         ],
     )

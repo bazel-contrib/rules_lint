@@ -182,6 +182,10 @@ bzl_library(
     ],
 )
 
+# rules_scala does not expose bzl_library metadata for SemanticdbInfo, so the
+# generated Scala adapter cannot yet participate in starlark_doc_extract.
+# Scalafix itself loads and runs through lint/scalafix.bzl.
+
 bzl_library(
     name = "lint_test",
     srcs = ["lint_test.bzl"],  # keep

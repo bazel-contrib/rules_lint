@@ -18,8 +18,7 @@
     {
       "matchFileNames": [
         "MODULE.bazel",
-        "lint/rules_rust/MODULE.bazel",
-        "lint/scala/MODULE.bazel"
+        "lint/rules_rust/MODULE.bazel"
       ],
       "enabled": false
     },
