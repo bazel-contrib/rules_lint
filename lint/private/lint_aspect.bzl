@@ -35,7 +35,7 @@ def should_visit(rule, allow_kinds, allow_filegroup_tags = []):
 
     Args:
         rule: a [rules_attributes](https://bazel.build/rules/lib/builtins/rule_attributes.html) object
-        allow_kinds (list of string): return true if the rule's kind is in the list
+        allow_kinds (list of string): return true if the rule's kind is in the list, a value of ["*"] returns true for all rule kinds
         allow_filegroup_tags (list of string): return true if the rule is a filegroup and has a tag in this list
 
     Returns:
@@ -44,7 +44,7 @@ def should_visit(rule, allow_kinds, allow_filegroup_tags = []):
     if "no-lint" in rule.attr.tags:
         return False
 
-    if rule.kind in allow_kinds:
+    if rule.kind in allow_kinds or allow_kinds == ["*"]:
         return True
     if rule.kind == "filegroup":
         for allow_tag in allow_filegroup_tags:
@@ -174,11 +174,28 @@ def patch_and_output_files(mnemonic, target, ctx, sibling = None, files_to_lint 
             rules_lint_patch = depset(patch),
         )
 
-def filter_srcs(rule):
+# Python rules may declare `.pyi` type stubs in `pyi_srcs`, as rules_python's `py_library` does.
+PYTHON_SOURCE_ATTRIBUTES = ["srcs", "pyi_srcs"]
+
+def filter_srcs(rule, source_attributes = ["srcs"]):
+    """Returns the files a linter should check for a rule.
+
+    Generated and external files are dropped unless the rule is tagged `lint-genfiles`.
+
+    Args:
+        rule: the `ctx.rule` of the aspect evaluation
+        source_attributes: names of the rule's label-list attributes that hold files to lint;
+            attributes the rule does not declare are skipped
+
+    Returns:
+        list of File objects to lint
+    """
+    srcs = []
+    for attr_name in source_attributes:
+        srcs.extend(getattr(rule.files, attr_name, []))
     if "lint-genfiles" in rule.attr.tags:
-        return rule.files.srcs
-    else:
-        return [s for s in rule.files.srcs if s.is_source and s.owner.workspace_name == ""]
+        return srcs
+    return [s for s in srcs if s.is_source and s.owner.workspace_name == ""]
 
 def noop_lint_action(ctx, outputs):
     """Action that creates expected outputs when no files are provided to a lint action.
@@ -216,7 +233,8 @@ def noop_lint_action(ctx, outputs):
         command = " && ".join(commands),
     )
 
-OPTIONAL_SARIF_PARSER_TOOLCHAIN = config_common.toolchain_type("@aspect_rules_lint//tools/toolchains:sarif_parser_toolchain_type", mandatory = False)
+SARIF_PARSER_TOOLCHAIN = Label("@rules_lint//tools/toolchains:sarif_parser_toolchain_type")
+OPTIONAL_SARIF_PARSER_TOOLCHAIN = config_common.toolchain_type(SARIF_PARSER_TOOLCHAIN, mandatory = False)
 
 def parse_to_sarif_action(ctx, mnemonic, raw_machine_report, sarif_out):
     """Translate a machine-readable report to SARIF format by running our Go tool sarif.go.
@@ -227,14 +245,15 @@ def parse_to_sarif_action(ctx, mnemonic, raw_machine_report, sarif_out):
         raw_machine_report: the raw machine-readable report
         sarif_out: the SARIF output file
     """
-    if not ctx.toolchains["@aspect_rules_lint//tools/toolchains:sarif_parser_toolchain_type"]:
+    sarif_parser_toolchain = ctx.toolchains[SARIF_PARSER_TOOLCHAIN]
+    if not sarif_parser_toolchain:
         ctx.actions.symlink(output = sarif_out, target_file = raw_machine_report)
         return
 
     args = ctx.actions.args()
     args.add("-in", raw_machine_report.path)
     args.add("-out", sarif_out.path)
-    args.add("-label", ctx.label.name)
+    args.add("-label", ctx.label)
     args.add("-mnemonic", mnemonic)
 
     ctx.actions.run(
@@ -243,6 +262,6 @@ def parse_to_sarif_action(ctx, mnemonic, raw_machine_report, sarif_out):
         arguments = [args],
         mnemonic = "AspectRulesLintParseToSarif",
         progress_message = "Parsing machine-readable report to SARIF for %{label}",
-        executable = ctx.toolchains["@aspect_rules_lint//tools/toolchains:sarif_parser_toolchain_type"].sarif_parser_info.bin,
-        toolchain = "@aspect_rules_lint//tools/toolchains:sarif_parser_toolchain_type",
+        executable = sarif_parser_toolchain.sarif_parser_info.bin,
+        toolchain = SARIF_PARSER_TOOLCHAIN,
     )

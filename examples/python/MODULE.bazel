@@ -1,17 +1,24 @@
 "Bazel dependencies for Python formatting and linting example"
 
-bazel_dep(name = "aspect_rules_lint")
-bazel_dep(name = "aspect_rules_py", version = "1.8.4")
-bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "rules_lint")
+bazel_dep(name = "aspect_rules_py", version = "1.13.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_python", version = "1.8.1")
-bazel_dep(name = "rules_uv", version = "0.88.0")
+bazel_dep(name = "rules_uv", version = "0.89.2")
+bazel_dep(name = "ext_mod")
+bazel_dep(name = "abseil-py", version = "2.4.0")
 
 local_path_override(
-    module_name = "aspect_rules_lint",
+    module_name = "rules_lint",
     path = "../..",
 )
 
-python_version = "3.9"
+local_path_override(
+    module_name = "ext_mod",
+    path = "ext_mod",
+)
+
+python_version = "3.12"
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(

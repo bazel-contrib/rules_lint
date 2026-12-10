@@ -1,10 +1,61 @@
 #!/usr/bin/env bash
-
+# Prepares the rules_lint release archive.
+# Called by release_ruleset.yaml as: release_prep.sh <tag>
+# Writes release notes to stdout.
 set -o errexit -o nounset -o pipefail
 
 # Argument provided by reusable workflow caller, see
 # https://github.com/bazel-contrib/.github/blob/d197a6427c5435ac22e56e33340dff912bc9334e/.github/workflows/release_ruleset.yaml#L72
 TAG=$1
+
+# Reject retired sidecar tags before doing any release work.
+if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+    echo "Expected a rules_lint vX.Y.Z tag, got ${TAG}" >&2
+    exit 1
+fi
+
+# Compare only root v* tags; historical sidecar tags must not affect notes.
+emit_changelog() {
+
+	# Release runners often check out shallow / without tags; deepen so the
+	# tag list and the prev..TAG range are complete. Best-effort, offline-safe.
+	git fetch --tags --quiet 2>/dev/null || true
+	git fetch --tags --unshallow --quiet 2>/dev/null || true
+
+	# Previous release on the same version line: version-sort the tags sharing
+	# this prefix, find TAG, and take the entry just below it. NB: "v*" does
+	# not match "rust-v*" tags, so the prefixes don't bleed into each other.
+	local prev
+	prev=$(git tag --list "v*" --sort=-version:refname |
+		grep -x -F -A1 -- "$TAG" | tail -n1)
+
+	local range
+	if [[ -z "$prev" || "$prev" == "$TAG" ]]; then
+		range="$TAG" # First release on this line: full history up to the tag.
+		prev=""
+	else
+		range="${prev}..${TAG}"
+	fi
+
+	local log
+	log=$(git log --no-merges --format='- %s' "$range")
+
+	echo "## What's Changed"
+	echo
+	if [[ -n "$log" ]]; then
+		echo "$log"
+	else
+		echo "_No changes to this module since ${prev:-the initial commit}._"
+	fi
+	echo
+
+	if [[ -n "$prev" ]]; then
+		echo "**Full Changelog**: https://github.com/bazel-contrib/rules_lint/compare/${prev}...${TAG}"
+		echo
+	fi
+}
+
+# ---- Root module release (rules_lint) -------------------------------
 # The prefix is chosen to match what GitHub generates for source archives
 PREFIX="rules_lint-${TAG:1}"
 ARCHIVE="rules_lint-$TAG.tar.gz"
@@ -28,6 +79,18 @@ tar --create --auto-compress \
 # Delete the placeholder file
 tar --file $ARCHIVE_TMP --delete ${PREFIX}/tools/integrity.bzl
 
+# A single uploaded artifact is extracted flat into the workspace root, not into
+# go-binaries/ (actions/download-artifact#455). Move the files into go-binaries/
+# so the integrity glob below and `release_files: go-binaries/*` find them; if
+# they are left in the root the glob matches nothing and the integrity dict is
+# published empty.
+if compgen -G '*.sha256' >/dev/null; then
+  mkdir -p go-binaries
+  for f in *.sha256; do
+    mv "$f" "${f%.sha256}" go-binaries/
+  done
+fi
+
 mkdir -p ${PREFIX}/tools
 cat >${PREFIX}/tools/integrity.bzl <<EOF
 "Generated during release by release_prep.sh"
@@ -40,6 +103,27 @@ RELEASED_BINARY_INTEGRITY = $(
 )
 EOF
 
+# Each published toolchain needs a checksummed binary for every execution platform.
+missing=()
+for tool in sarif_parser gopackagesdriver; do
+  for platform in $(grep -oE '^    "[a-z0-9_]+": struct\(' "tools/toolchains/${tool}_toolchain.bzl" | sed -E 's/^    "([^"]+)".*/\1/'); do
+    ext=""
+    [[ "$platform" == windows_* ]] && ext=".exe"
+    key="${tool}-${platform}${ext}"
+    if ! grep -q "\"${key}\"" ${PREFIX}/tools/integrity.bzl; then
+      missing+=("$key")
+    fi
+  done
+done
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "ERROR: release integrity is missing entries for: ${missing[*]}" >&2
+  echo "The go-binaries/ artifact did not contain a .sha256 for every required" >&2
+  echo "toolchain platform. Aborting to avoid publishing a broken release." >&2
+  echo "Generated tools/integrity.bzl was:" >&2
+  cat ${PREFIX}/tools/integrity.bzl >&2
+  exit 1
+fi
+
 # Append that generated file back into the archive
 tar --file $ARCHIVE_TMP --append ${PREFIX}/tools/integrity.bzl
 
@@ -47,34 +131,45 @@ tar --file $ARCHIVE_TMP --append ${PREFIX}/tools/integrity.bzl
 ############
 
 gzip <$ARCHIVE_TMP >$ARCHIVE
-# Note: this happens to match what we publish to BCR in source.json, though it's not required to
-INTEGRITY="sha256-$(shasum -a 256 $ARCHIVE | xxd -p -r | base64)"
-
-cat << EOF
-Add this to your `MODULE.bazel` file:
+cat <<EOF
+Add this to your \`MODULE.bazel\` file:
 
 \`\`\`starlark
-bazel_dep(name = "aspect_rules_lint", version = "${TAG:1}")
+bazel_dep(name = "rules_lint", version = "${TAG:1}")
 \`\`\`
 
-This repo also provides a \`lint\` task for the [Aspect CLI].
-Add this to your \`MODULE.aspect\` file:
+Upgrading from \`aspect_rules_lint\`? Replace it with \`rules_lint\` in your
+\`bazel_dep\`, \`load()\` statements, repository labels, and flags such as
+\`--@aspect_rules_lint//lint:fix\`. See the [module migration guide](https://github.com/bazel-contrib/rules_lint/pull/1047).
 
-\`\`\`starlark
-# AXL dependencies; see https://github.com/aspect-extensions
-axl_archive_dep(
-    name = "aspect_rules_lint",
-    urls = ["https://github.com/aspect-build/rules_lint/releases/download/${TAG}/rules_lint-${TAG}.tar.gz"],
-    integrity = "${INTEGRITY}",
-    strip_prefix = "rules_lint-${TAG:1}",
-    dev = True,
-    auto_use_tasks = True,
-)
+For the built-in \`lint\` task in the [Aspect CLI], [install the CLI] and use
+version 2026.45.6 or later. Pin the version in \`.aspect/version.axl\`:
+
+\`\`\`python
+version("2026.45.6")
 \`\`\`
+
+Add the following setting to your existing \`config\` function in
+\`.aspect/config.axl\` (or create it if you have none):
+
+\`\`\`python
+def config(ctx: ConfigContext):
+    ctx.tasks["lint"].args.rules_lint_fix_flag = "@rules_lint//lint:fix"
+\`\`\`
+
+This points \`aspect lint --fix\` and fix-suggestion integrations such as
+\`GithubLintComments\` at the renamed flag. Configure your lint aspects by
+following the [Aspect CLI setup example](https://github.com/bazel-contrib/rules_lint/blob/${TAG}/README.md#linting).
 
 Then, follow the install instructions for
-- linting: https://github.com/aspect-build/rules_lint/blob/${TAG}/docs/linting.md
-- formatting: https://github.com/aspect-build/rules_lint/blob/${TAG}/docs/formatting.md
+- linting: https://github.com/bazel-contrib/rules_lint/blob/${TAG}/docs/linting.md
+- formatting: https://github.com/bazel-contrib/rules_lint/blob/${TAG}/docs/formatting.md
 
 [Aspect CLI]: https://docs.aspect.build/cli
+[install the CLI]: https://docs.aspect.build/cli/install
 EOF
+
+# Changes since the previous v* tag. No pathspec: the root module is built
+# from the whole repo (minus export-ignored development files).
+echo
+emit_changelog

@@ -6,21 +6,21 @@ Ty is provided as a built-in tool by rules_lint. To use the built-in version,
 create the linter aspect, typically in `tools/lint/linters.bzl`:
 
 ```starlark
-load("@aspect_rules_lint//lint:ty.bzl", "lint_ty_aspect")
+load("@rules_lint//lint:ty.bzl", "lint_ty_aspect")
 
 ty = lint_ty_aspect(
-    binary = Label("@aspect_rules_lint//lint:ty_bin"),
+    binary = Label("@rules_lint//lint:ty_bin"),
     config = Label("//:ty.toml"),
 )
 ```
 """
 
 load("@rules_python//python:defs.bzl", "PyInfo")
-load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER_TOOLCHAIN", "OUTFILE_FORMAT", "filter_srcs", "noop_lint_action", "output_files", "parse_to_sarif_action", "should_visit")
+load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER_TOOLCHAIN", "OUTFILE_FORMAT", "PYTHON_SOURCE_ATTRIBUTES", "filter_srcs", "noop_lint_action", "output_files", "parse_to_sarif_action", "should_visit")
 
 _MNEMONIC = "AspectRulesLintTy"
 
-def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code = None, env = {}, extra_search_paths = [], output_format = "full"):
+def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code = None, env = {}, extra_search_paths = [], color = True, args = []):
     """Run ty as an action under Bazel.
 
     ty supports persistent configuration files at both the project- and user-level
@@ -32,7 +32,7 @@ def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code 
 
     Args:
         ctx: Bazel Rule or Aspect evaluation context
-        executable: label of the the ty program
+        executable: label of the ty program
         srcs: python files to be linted
         transitive_srcs: depset of transitive Python sources from dependencies
         config: labels of ty config files (pyproject.toml, ty.toml)
@@ -42,58 +42,90 @@ def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code 
             https://docs.astral.sh/ty/reference/exit-codes/
         env: environment variables for ty
         extra_search_paths: list of paths to add as --extra-search-path for third-party module resolution
-        output_format: optional format for diagnostics (e.g. "concise" for parseable one-per-line; matches sarif.go %f:%l:%c: %m)
+        color: whether to enable color output (--color always) or disable it (--color never)
+        args: additional command-line options
     """
     inputs = depset(srcs + config, transitive = [transitive_srcs])
     outputs = [stdout]
 
     # Wire command-line options, see
     # `ty help check` to see available options
-    args = ctx.actions.args()
-    args.add("check")
-    args.add("--force-exclude")
+    action_args = ctx.actions.args()
 
     # Enable verbose output if debug mode is enabled
     if ctx.attr._options[LintOptionsInfo].debug:
-        args.add("--vvv")
+        action_args.add("--vvv")
 
-    # Output format: concise is one-per-line (file:line:col: message), parseable by sarif.go
-    args.add("--output-format", output_format)
+    action_args.add_all(args)
 
     # Add all source files to be linted
-    args.add_all(srcs)
-
-    ## Ty's color output is turned off for non-interactive invocations
-    args.add("--color", "always")
+    action_args.add_all(srcs)
 
     # Add config file flags based on the config file type
     for config_file in config:
         if config_file.basename == "pyproject.toml":
             # For pyproject.toml, pass the directory with --project
-            args.add("--project", config_file.dirname)
+            action_args.add("--project", config_file.dirname)
         else:
             # For ty.toml or other config files, pass the full path with --config-file
-            args.add("--config-file", config_file.path)
+            action_args.add("--config-file", config_file.path)
 
-    # Build a script that adds --extra-search-path only for directories that exist
-    # Some pip package directories may not exist, so we check first
-    extra_search_path_script = "EXTRA_SEARCH_PATHS=''\n"
-    for path in extra_search_paths:
-        extra_search_path_script += """if [ -d "{path}" ]; then
-  EXTRA_SEARCH_PATHS="$EXTRA_SEARCH_PATHS --extra-search-path {path}"
+    # In cases where a type can be found in both a stub and "normal" code, make sure the stub is preferred.
+    # See https://github.com/astral-sh/ty/issues/1967
+    stub_search_paths = []
+    code_search_paths = []
+
+    for p in extra_search_paths:
+        if "_types_" in p or "_stubs" in p:
+            stub_search_paths.append(p)
+        else:
+            code_search_paths.append(p)
+
+    # Pass the candidate search paths in a Bazel-managed parameter file so the
+    # shell command stays constant-size. Some candidates may not exist, so the
+    # command filters them into the parameter file consumed by ty.
+    search_path_args = ctx.actions.args()
+    search_path_args.add_all(stub_search_paths + code_search_paths)
+    search_path_args.set_param_file_format("multiline")
+    search_path_args.use_param_file("%s", use_always = True)
+
+    extra_search_path_script = """readonly SEARCH_PATHS_FILE="$1"
+shift
+
+readonly PARAM_FILE="$(mktemp)"
+while IFS= read -r path; do
+  if [ -d "$path" ]; then
+    printf '%s\n' "--extra-search-path" "$path" >> "$PARAM_FILE"
+  fi
+done < "$SEARCH_PATHS_FILE"
+"""
+
+    color_flag = "--color always" if color else "--color never"
+    command = """
+{extra_search_path_script}
+readonly TMP_OUT=$(mktemp)
+
+{ty} check --force-exclude {color_flag} @"$PARAM_FILE" $@ > "$TMP_OUT" 2>&1
+RET=$?
+
+if [ "$RET" -eq 0 ]; then
+    touch {stdout}
+else
+    cp "$TMP_OUT" {stdout}
 fi
-""".format(path = path)
+"""
 
     if exit_code:
-        command = """{extra_search_path_script}
-{ty} $@ $EXTRA_SEARCH_PATHS >{stdout}
-echo $? >{exit_code}
-"""
         outputs.append(exit_code)
+        command += """
+echo "$RET" > {exit_code}
+"""
     else:
-        # Create empty file on success, as Bazel expects one
-        command = """{extra_search_path_script}
-{ty} $@ $EXTRA_SEARCH_PATHS && touch {stdout}
+        command += """
+if [ "$RET" -ne 0 ]; then
+    cat "$TMP_OUT" >&2
+    exit "$RET"
+fi
 """
 
     ctx.actions.run_shell(
@@ -104,13 +136,38 @@ echo $? >{exit_code}
             stdout = stdout.path,
             exit_code = exit_code.path if exit_code else "",
             extra_search_path_script = extra_search_path_script,
+            color_flag = color_flag,
         ),
-        arguments = [args],
+        arguments = [search_path_args, action_args],
         mnemonic = _MNEMONIC,
         env = env,
         progress_message = "Linting %{label} with ty",
         tools = [executable],
     )
+
+def _resolve_import_path(import_path, workspace_name, bin_dir_path):
+    """Map a PyInfo import path to the correct execroot-relative search path.
+
+    Workspace-internal paths start with the workspace name (e.g. "_main/pkg/src")
+    and live directly under the execroot — they must NOT be prefixed with "external/".
+    if they're generated, then it will be relative to bazel bin dir
+    External paths (pip packages) live under "external/" in the execroot.
+
+    Args:
+        import_path: an entry from PyInfo.imports
+        workspace_name: ctx.workspace_name (e.g. "_main")
+        bin_dir_path: ctx.bin_dir.path, used for generated file path
+
+    Returns:
+        The corrected path string list (some of them might not exist)
+    """
+    if import_path == workspace_name or import_path == ".":
+        return [bin_dir_path]
+    if import_path.startswith(workspace_name + "/"):
+        rel = import_path[len(workspace_name) + 1:]
+        return [rel, bin_dir_path + "/" + rel]
+    external_rel = "external/" + import_path
+    return [external_rel, bin_dir_path + "/" + external_rel]
 
 # buildifier: disable=function-docstring
 def _ty_aspect_impl(target, ctx):
@@ -118,38 +175,49 @@ def _ty_aspect_impl(target, ctx):
         return []
 
     # Collect transitive sources from dependencies using the standard PyInfo provider.
-    transitive_sources = []
+    # The target's own stubs are inputs too, even when generated and so not linted.
+    transitive_sources = [depset(getattr(ctx.rule.files, "pyi_srcs", []))]
 
-    # Collect import paths from PyInfo for third-party dependencies (pip packages).
-    # These paths are used with --extra-search-path to help ty find external modules.
-    # Import paths from pip packages look like "rules_python~~pip~pip_39_pathspec/site-packages"
-    # and need to be prefixed with "external/" to form the actual path in the execroot.
-    import_paths = {}
+    # Collect import paths from PyInfo for --extra-search-path.
+    # _resolve_import_path maps each entry to the correct execroot-relative path:
+    #   - pip packages get an "external/" prefix
+    #   - workspace-internal paths get the workspace name stripped
+    import_paths = {
+        ctx.bin_dir.path: True,
+    }
 
-    # Collect from deps attribute using PyInfo
-    if hasattr(ctx.rule.attr, "deps"):
-        for dep in ctx.rule.attr.deps:
-            if PyInfo in dep:
-                transitive_sources.append(dep[PyInfo].transitive_sources)
-                transitive_sources.append(dep[PyInfo].transitive_pyi_files)
+    # Collect from deps, pyi_deps, and srcs attributes using PyInfo:
+    # - pyi_deps provides type stub dependencies for rules_python targets.
+    # - When srcs contain labels to other targets (e.g., genrules that produce .py files),
+    #   we need to collect their transitive sources for proper type resolution.
+    for attr_name in ("deps", "pyi_deps", "srcs"):
+        if hasattr(ctx.rule.attr, attr_name):
+            for dep in getattr(ctx.rule.attr, attr_name):
+                if PyInfo in dep:
+                    infos = [dep[PyInfo]]
+                    type_checking_info = getattr(dep[PyInfo], "type_checking_info", None)
+                    if type_checking_info != None:
+                        infos.append(type_checking_info)
+                    for info in infos:
+                        transitive_sources.append(info.transitive_sources)
+                        transitive_sources.append(info.transitive_pyi_files)
+                    imports = depset(transitive = [info.imports for info in infos]).to_list()
+                    if imports:
+                        for import_path in imports:
+                            resolved = _resolve_import_path(import_path, ctx.workspace_name, ctx.bin_dir.path)
+                            for e in resolved:
+                                import_paths[e] = True
+                    elif dep.label.workspace_root:
+                        import_paths[dep.label.workspace_root] = True
+                        import_paths[ctx.bin_dir.path + "/" + dep.label.workspace_root] = True
 
-                # Collect imports from pip packages for extra search paths
-                for import_path in dep[PyInfo].imports.to_list():
-                    if import_path == ctx.workspace_name:
-                        continue
-                    import_paths["external/" + import_path] = True
+    # The target's own `imports` roots, so its sources resolve its own stubs too.
+    if PyInfo in target:
+        for import_path in target[PyInfo].imports.to_list():
+            for e in _resolve_import_path(import_path, ctx.workspace_name, ctx.bin_dir.path):
+                import_paths[e] = True
 
-    # When srcs contain labels to other targets (e.g., genrules that produce .py files),
-    # we need to collect their transitive sources for proper type resolution
-    if hasattr(ctx.rule.attr, "srcs"):
-        for src in ctx.rule.attr.srcs:
-            if PyInfo in src:
-                transitive_sources.append(src[PyInfo].transitive_sources)
-                transitive_sources.append(src[PyInfo].transitive_pyi_files)
-                for import_path in src[PyInfo].imports.to_list():
-                    import_paths["external/" + import_path] = True
-
-    files_to_lint = filter_srcs(ctx.rule)
+    files_to_lint = filter_srcs(ctx.rule, PYTHON_SOURCE_ATTRIBUTES)
     outputs, info = output_files(_MNEMONIC, target, ctx)
 
     if len(files_to_lint) == 0:
@@ -161,10 +229,10 @@ def _ty_aspect_impl(target, ctx):
     # Pass transitive sources to ty_action so ty can resolve imports from dependencies
     transitive_srcs_depset = depset(transitive = transitive_sources)
     extra_search_paths = import_paths.keys()
-    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, outputs.human.out, outputs.human.exit_code, env = color_env, extra_search_paths = extra_search_paths)
+    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, outputs.human.out, outputs.human.exit_code, env = color_env, extra_search_paths = extra_search_paths, color = ctx.attr._options[LintOptionsInfo].color, args = ctx.attr._args)
 
     raw_machine_report = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = _MNEMONIC, suffix = "raw_machine_report"))
-    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, raw_machine_report, outputs.machine.exit_code, extra_search_paths = extra_search_paths, output_format = "concise")
+    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, raw_machine_report, outputs.machine.exit_code, extra_search_paths = extra_search_paths, color = False, args = ctx.attr._args)
 
     # Ideally we'd just use {"TY_OUTPUT_FORMAT": "sarif"} however it prints absolute paths; see https://github.com/astral-sh/ruff/issues/14985
     # This issue should also be resolved when the issue from ruff is fixed.
@@ -172,7 +240,7 @@ def _ty_aspect_impl(target, ctx):
 
     return [info]
 
-def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_test"], filegroup_tags = ["python", "lint-with-ty"]):
+def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_test"], filegroup_tags = ["python", "lint-with-ty"], args = []):
     """A factory function to create a linter aspect.
 
     Attrs:
@@ -180,6 +248,7 @@ def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_
         configs: ty config file(s) (`pyproject.toml`, `ty.toml`)
         rule_kinds: which [kinds](https://bazel.build/query/language#kind) of rules should be visited by the aspect
         filegroup_tags: filegroups tagged with these tags will be visited by the aspect in addition to Python rule kinds
+        args: additional command-line options to pass to ty
     """
 
     return aspect(
@@ -207,6 +276,9 @@ def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_
             ),
             "_rule_kinds": attr.string_list(
                 default = rule_kinds,
+            ),
+            "_args": attr.string_list(
+                default = args,
             ),
         },
         toolchains = [OPTIONAL_SARIF_PARSER_TOOLCHAIN],

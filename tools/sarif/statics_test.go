@@ -59,6 +59,24 @@ var shellcheck_output_2 string
 //go:embed testdata/lint_result/stylelint_output.txt
 var stylelint_output string
 
+// go:embed testdata/lint_result/buildifier_output.txt
+var buildifier_output string
+
+//go:embed testdata/lint_result/qmllint_output.txt
+var qmllint_output string
+
+//go:embed testdata/lint_result/taplo_output.txt
+var taplo_output string
+
+//go:embed testdata/lint_result/pydoclint_output.txt
+var pydoclint_output string
+
+//go:embed testdata/lint_result/cppcheck_output.txt
+var cppcheck_output string
+
+//go:embed testdata/lint_result/ktlint_output.txt
+var ktlint_output string
+
 type LintResult struct {
 	Label    string
 	Mnemonic string

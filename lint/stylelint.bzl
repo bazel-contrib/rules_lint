@@ -27,7 +27,7 @@ stylelint_bin.stylelint_binary(name = "stylelint")
 Then declare the linter aspect, typically in `tools/lint/linters.bzl`:
 
 ```starlark
-load("@aspect_rules_lint//lint:stylelint.bzl", "lint_stylelint_aspect")
+load("@rules_lint//lint:stylelint.bzl", "lint_stylelint_aspect")
 stylelint = lint_stylelint_aspect(
     binary = Label("//tools/lint:stylelint"),
     config = Label("//:stylelintrc"),
@@ -38,14 +38,14 @@ Finally, register the aspect with your linting workflow, such as in `.aspect/cli
 """
 
 load("@aspect_rules_js//js:libs.bzl", "js_lib_helpers")
-load("@bazel_lib//lib:copy_to_bin.bzl", "COPY_FILE_TO_BIN_TOOLCHAINS", "copy_files_to_bin_actions")
+load("//lint/private:js_linter_inputs.bzl", "COPY_FILE_TO_BIN_TOOLCHAINS", "copy_or_reuse_bin_inputs")
 load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER_TOOLCHAIN", "OUTFILE_FORMAT", "filter_srcs", "output_files", "parse_to_sarif_action", "patch_and_output_files", "should_visit")
 load("//lint/private:patcher_action.bzl", "patcher_attrs", "run_patcher")
 
 _MNEMONIC = "AspectRulesLintStylelint"
 
-def _gather_inputs(ctx, srcs, files = []):
-    inputs = copy_files_to_bin_actions(ctx, srcs)
+def _gather_inputs(ctx, target, srcs, files = []):
+    inputs = copy_or_reuse_bin_inputs(ctx, target, srcs)
 
     # Add the config file along with any deps it has on npm packages
     if "gather_files_from_js_providers" in dir(js_lib_helpers):
@@ -68,7 +68,7 @@ def _gather_inputs(ctx, srcs, files = []):
         )
     return depset(inputs, transitive = [js_inputs])
 
-def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, options = [], format = None, patch = None):
+def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, args = [], format = None, patch = None, target = None):
     """Spawn stylelint as a Bazel action
 
     Args:
@@ -84,9 +84,10 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
                 64 - invalid CLI usage
                 78 - invalid configuration file
         env: environment variables for stylelint
-        options: additional command-line arguments
+        args: additional command-line arguments
         format: a formatter to add as a command line argument
         patch: output file for patch (optional). If provided, uses run_patcher instead of run_shell.
+        target: the aspect target, used to reuse bin-tree inputs already produced by the target
     """
     file_inputs = []
     format_args = []
@@ -98,11 +99,11 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
 
     if patch != None:
         # Use run_patcher for fix mode
-        args_list = ["--fix"] + list(options) + format_args + [s.short_path for s in srcs]
+        args_list = list(args) + ["--fix"] + format_args + [s.short_path for s in srcs]
         run_patcher(
             ctx,
             executable,
-            inputs = _gather_inputs(ctx, srcs, file_inputs),
+            inputs = _gather_inputs(ctx, target, srcs, file_inputs),
             args = args_list,
             files_to_diff = [s.path for s in srcs],
             patch_out = patch,
@@ -117,9 +118,9 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
     else:
         # Use run_shell for lint mode
         outputs = [stderr]
-        args = ctx.actions.args()
-        args.add_all(options)
-        args.add_all(srcs)
+        action_args = ctx.actions.args()
+        action_args.add_all(args)
+        action_args.add_all(srcs)
 
         if exit_code:
             command = "{stylelint} $@ 2>{stderr}; echo $? >" + exit_code.path
@@ -129,16 +130,16 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
             command = "{stylelint} $@ && touch {stderr}"
 
         if type(format) == "string":
-            args.add_all(["--formatter", format])
+            action_args.add_all(["--formatter", format])
         elif format != None:
-            args.add_all(["--custom-formatter", "../../../" + format.files.to_list()[0].path])
+            action_args.add_all(["--custom-formatter", "../../../" + format.files.to_list()[0].path])
             file_inputs.append(format)
 
         ctx.actions.run_shell(
-            inputs = _gather_inputs(ctx, srcs, file_inputs),
+            inputs = _gather_inputs(ctx, target, srcs, file_inputs),
             outputs = outputs,
             command = command.format(stylelint = executable._stylelint.path, stderr = stderr.path),
-            arguments = [args],
+            arguments = [action_args],
             mnemonic = _MNEMONIC,
             env = dict(env, **{
                 "BAZEL_BINDIR": ctx.bin_dir.path,
@@ -167,21 +168,47 @@ def _stylelint_aspect_impl(target, ctx):
         files_to_lint,
         outputs.human.out,
         outputs.human.exit_code,
-        options = color_options,
-        patch = getattr(outputs, "patch", None),
+        args = color_options + ctx.attr._args,
+        target = target,
     )
+    patch_exit_code = None
+    if ctx.attr._options[LintOptionsInfo].fix:
+        patch_exit_code = ctx.actions.declare_file(OUTFILE_FORMAT.format(
+            label = target.label.name,
+            mnemonic = _MNEMONIC,
+            suffix = "patch.exit_code",
+        ))
+        stylelint_action(
+            ctx,
+            ctx.executable,
+            files_to_lint,
+            None,
+            patch_exit_code,
+            args = color_options + ctx.attr._args,
+            patch = outputs.patch,
+            target = target,
+        )
 
     raw_machine_report = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = _MNEMONIC, suffix = "raw_machine_report"))
 
     # TODO(alex): if we run with --fix, this will report the issues that were fixed. Does a machine reader want to know about them?
-    stylelint_action(ctx, ctx.executable, files_to_lint, raw_machine_report, outputs.machine.exit_code, format = ctx.attr._compact_formatter)
+    stylelint_action(ctx, ctx.executable, files_to_lint, raw_machine_report, outputs.machine.exit_code, args = ctx.attr._args, format = ctx.attr._compact_formatter, target = target)
 
     # We could probably use https://www.npmjs.com/package/stylelint-sarif-formatter instead.
     parse_to_sarif_action(ctx, _MNEMONIC, raw_machine_report, outputs.machine.out)
 
+    if patch_exit_code:
+        # The fixer runs separately to preserve the report of fixed violations.
+        # Expose its exit code with human outputs, as other fixing linters do.
+        info = OutputGroupInfo(
+            rules_lint_human = depset([patch_exit_code], transitive = [info.rules_lint_human]),
+            rules_lint_machine = info.rules_lint_machine,
+            rules_lint_patch = info.rules_lint_patch,
+        )
+
     return [info]
 
-def lint_stylelint_aspect(binary, config, rule_kinds = ["css_library"], filegroup_tags = ["lint-with-stylelint"]):
+def lint_stylelint_aspect(binary, config, rule_kinds = ["css_library"], filegroup_tags = ["lint-with-stylelint"], args = []):
     """A factory function to create a linter aspect.
 
     Args:
@@ -194,6 +221,7 @@ def lint_stylelint_aspect(binary, config, rule_kinds = ["css_library"], filegrou
         config: label(s) of the stylelint config file
         rule_kinds: which [kinds](https://bazel.build/query/language#kind) of rules should be visited by the aspect
         filegroup_tags: which tags on a `filegroup` indicate that it should be visited by the aspect
+        args: additional command-line arguments to pass to stylelint
     """
 
     return aspect(
@@ -213,7 +241,7 @@ def lint_stylelint_aspect(binary, config, rule_kinds = ["css_library"], filegrou
                 allow_files = True,
             ),
             "_compact_formatter": attr.label(
-                default = "@aspect_rules_lint//lint/js:stylelint.compact-formatter",
+                default = "@rules_lint//lint/js:stylelint.compact-formatter",
                 allow_single_file = True,
                 cfg = "exec",
             ),
@@ -222,6 +250,9 @@ def lint_stylelint_aspect(binary, config, rule_kinds = ["css_library"], filegrou
             ),
             "_rule_kinds": attr.string_list(
                 default = rule_kinds,
+            ),
+            "_args": attr.string_list(
+                default = args,
             ),
         },
         toolchains = COPY_FILE_TO_BIN_TOOLCHAINS + [OPTIONAL_SARIF_PARSER_TOOLCHAIN],

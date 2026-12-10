@@ -2,6 +2,7 @@
 name = "scaffold_test_4309"
 classifiers = ["Private :: Do Not Upload"]
 version = "0"
+requires-python = ">=3.12"
 
 # Dependencies should NOT use "Version Matching clauses" (matching operator `==`)
 # https://packaging.python.org/en/latest/specifications/version-specifiers/#version-matching
@@ -13,6 +14,7 @@ dependencies = [
     "bandit[sarif,toml]",
     "djlint",
     "flake8",
+    "pydoclint",
     "pylint",
     "yamllint",
     "pytest",
@@ -26,4 +28,7 @@ exclude = ['test/excluded.py']
 
 # See https://docs.astral.sh/ty/reference/configuration/
 [tool.ty.rules]
-call-non-callable = "ignore"
+not-callable = "ignore"
+
+[tool.pydoclint]
+style = "google"

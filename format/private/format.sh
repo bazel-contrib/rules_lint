@@ -13,11 +13,13 @@ source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
   { echo>&2 "ERROR: runfiles.bash initializer cannot find $f. An executable rule may have forgotten to expose it in the runfiles, or the binary may require RUNFILES_DIR to be set."; exit 1; }; f=; set -e
 # --- end runfiles.bash initialization v3 ---
 
-if [[ -n "$BUILD_WORKSPACE_DIRECTORY" ]]; then
-  # Needed for the rustfmt binary wrapper in rules_rust; see
-  # https://github.com/aspect-build/rules_lint/pull/327
-  unset BUILD_WORKING_DIRECTORY
-  cd $BUILD_WORKSPACE_DIRECTORY
+# Prefer BUILD_WORKING_DIRECTORY so git ls-files scopes to the invoking subtree
+# and all paths stay CWD-relative. The previous unset BUILD_WORKING_DIRECTORY
+# (#327) was wrong — see https://github.com/aspect-build/rules_lint/pull/882.
+if [[ -n "${BUILD_WORKING_DIRECTORY:-}" ]]; then
+  cd "$BUILD_WORKING_DIRECTORY"
+elif [[ -n "${BUILD_WORKSPACE_DIRECTORY:-}" ]]; then
+  cd "$BUILD_WORKSPACE_DIRECTORY"
 elif [[ -n "$TEST_WORKSPACE" ]]; then
   if [[ -n "$WORKSPACE" ]]; then
     WORKSPACE_PATH="$(dirname "$(realpath ${WORKSPACE})")"
@@ -62,7 +64,12 @@ function process_args_in_batches() {
     # Uses up to ARG_MAX - 2k, or 128k, whichever is smaller, characters per
     # command. This was derived from following the defaults from xargs
     # https://www.gnu.org/software/findutils/manual/html_node/find_html/Limiting-Command-Size.html
-    max_batch_size=$(getconf ARG_MAX)-2048
+    # MSYS and Cygwin report ARG_MAX as "undefined", so fall back to the 8191
+    # character command line limit of cmd.exe, which formatters shipped as a
+    # `.bat` launcher have to be invoked through.
+    arg_max=$(getconf ARG_MAX)
+    [[ "$arg_max" =~ ^[0-9]+$ ]] || arg_max=8191
+    max_batch_size=$((arg_max - 2048))
     max_batch_size=$((max_batch_size < 128000 ? max_batch_size : 128000))
     
     # Check if there's only one argument and it starts with '@'
@@ -123,26 +130,32 @@ function ls-files {
       'CSS') patterns=('*.css') ;;
       'F#') patterns=('*.fs') ;;
       'Go') patterns=('*.go') ;;
+      'Go Module') patterns=('go.mod' 'go.work') ;;
       'GraphQL') patterns=('*.graphql' '*.gql' '*.graphqls') ;;
       'HTML') patterns=('*.html' '*.hta' '*.htm' '*.html.hl' '*.inc' '*.xht' '*.xhtml') ;;
       'JSON') patterns=('.all-contributorsrc' '.arcconfig' '.auto-changelog' '.c8rc' '.htmlhintrc' '.imgbotconfig' '.nycrc' '.tern-config' '.tern-project' '.watchmanconfig' 'Pipfile.lock' 'composer.lock' 'deno.lock' 'flake.lock' 'mcmod.info' '*.json' '*.4DForm' '*.4DProject' '*.avsc' '*.geojson' '*.gltf' '*.har' '*.ice' '*.JSON-tmLanguage' '*.jsonl' '*.mcmeta' '*.tfstate' '*.tfstate.backup' '*.topojson' '*.webapp' '*.webmanifest' '*.yy' '*.yyp') ;;
       'JSON with Comments') patterns=( '*.jsonc' '*.code-snippets' '*.code-workspace' '*.sublime-build' '*.sublime-commands' '*.sublime-completions' '*.sublime-keymap' '*.sublime-macro' '*.sublime-menu' '*.sublime-mousemap' '*.sublime-project' '*.sublime-settings' '*.sublime-theme' '*.sublime-workspace' '*.sublime_metrics' '*.sublime_session' '.babelrc' '.devcontainer.json' '.eslintrc.json' '.jscsrc' '.jshintrc' '.jslintrc' '.swcrc' 'api-extractor.json' 'devcontainer.json' 'jsconfig.json' 'language-configuration.json' 'tsconfig.json' 'tslint.json') ;;
       'JSON5') patterns=('*.json5') ;;
-      'Java') patterns=('*.java' '*.jav' '*.jsh') ;;
+      'Java') patterns=('*.java') ;;
       'JavaScript') patterns=('Jakefile' '*.js' '*._js' '*.bones' '*.cjs' '*.es' '*.es6' '*.frag' '*.gs' '*.jake' '*.javascript' '*.jsb' '*.jscad' '*.jsfl' '*.jslib' '*.jsm' '*.jspre' '*.jss' '*.jsx' '*.mjs' '*.njs' '*.pac' '*.sjs' '*.ssjs' '*.xsjs' '*.xsjslib') ;;
       'HTML Jinja') patterns=('*.html.jinja' '*.html.j2' '*.html.jinja2') ;;
       'Jsonnet') patterns=('*.jsonnet' '*.libsonnet') ;;
       'Kotlin') patterns=('*.kt' '*.ktm' '*.kts') ;;
       'Less') patterns=('*.less') ;;
       'Markdown') patterns=('contents.lr' '*.md' '*.livemd' '*.markdown' '*.mdown' '*.mdwn' '*.mkd' '*.mkdn' '*.mkdown' '*.ronn' '*.scd' '*.workbook') ;;
+      'Nix') patterns=('*.nix') ;;
+      'Pkl') patterns=('*.pkl' 'PklProject') ;;
       'Protocol Buffer') patterns=('*.proto') ;;
       'Python') patterns=('.gclient' 'DEPS' 'SConscript' 'SConstruct' 'wscript' '*.py' '*.cgi' '*.fcgi' '*.gyp' '*.gypi' '*.lmi' '*.py3' '*.pyde' '*.pyi' '*.pyp' '*.pyt' '*.pyw' '*.rpy' '*.spec' '*.tac' '*.wsgi' '*.xpy') ;;
+      # GitHub Linguist also groups .qbs with QML, but qmlformat only supports .qml files.
+      'QML') patterns=('*.qml') ;;
+      'Ruby') patterns=('*.rake' '*.rb') ;;
       'Rust') patterns=('*.rs' '*.rs.in') ;;
       'SQL') patterns=('*.sql' '*.cql' '*.ddl' '*.inc' '*.mysql' '*.prc' '*.tab' '*.udf' '*.viw') ;;
       'SCSS') patterns=('*.scss') ;;
       'Scala') patterns=('*.scala' '*.kojo' '*.sbt' '*.sc') ;;
       'Shell') patterns=('.bash_aliases' '.bash_functions' '.bash_history' '.bash_logout' '.bash_profile' '.bashrc' '.cshrc' '.flaskenv' '.kshrc' '.login' '.profile' '.zlogin' '.zlogout' '.zprofile' '.zshenv' '.zshrc' '9fs' 'PKGBUILD' 'bash_aliases' 'bash_logout' 'bash_profile' 'bashrc' 'cshrc' 'gradlew' 'kshrc' 'login' 'man' 'profile' 'zlogin' 'zlogout' 'zprofile' 'zshenv' 'zshrc' '*.sh' '*.bash' '*.bats' '*.cgi' '*.command' '*.fcgi' '*.ksh' '*.sh.in' '*.tmux' '*.tool' '*.trigger' '*.zsh' '*.zsh-theme') ;;
-      'Starlark') patterns=('BUCK' 'BUILD' 'BUILD.bazel' 'MODULE.bazel' '*.MODULE.bazel' 'Tiltfile' 'WORKSPACE' 'WORKSPACE.bazel' '*.axl' '*.bzl' '*.star') ;;
+      'Starlark') patterns=('BUCK' 'BUILD' 'BUILD.bazel' 'MODULE.bazel' '*.MODULE.bazel' 'REPO.bazel' 'Tiltfile' 'WORKSPACE' 'WORKSPACE.bazel' '*.axl' '*.bzl' '*.sky' '*.star') ;;
       'Swift') patterns=('*.swift') ;;
       'TSX') patterns=('*.tsx') ;;
       'TypeScript') patterns=('*.ts' '*.cts' '*.mts') ;;
@@ -179,15 +192,18 @@ function ls-files {
         # TODO: determine which staged changes we should format; avoid formatting unstaged changes
         # TODO: try to format only modified regions of the file (where supported)
         files=$(git ls-files -t --cached --modified --other --exclude-standard "${patterns[@]}" "${patterns[@]/#/*/}" | grep -v ^S | cut -f2- -d' ' | {
-          grep -vE \
-            "^$(git ls-files --deleted)$" \
+          grep -vFxf \
+            <(git ls-files --deleted) \
           || true;
         })
 
         if [ -n "$shebang_re" ]; then
-            for candidate in $(git ls-files -t --cached --modified --other --exclude-standard | grep -v ^S | cut -f2- -d' ' | grep -v '\.' | {
-                grep -vE \
-                "^$(git ls-files --deleted)$" \
+            # Skip files whose name has an extension. Only the last path
+            # component counts, so scripts under a directory such as .github/
+            # are still checked, as find's ! -name '*.*' does below.
+            for candidate in $(git ls-files -t --cached --modified --other --exclude-standard | grep -v ^S | cut -f2- -d' ' | grep -v '\.[^/]*$' | {
+                grep -vFxf \
+                <(git ls-files --deleted) \
                 || true;
             }); do
                 [ -f "$candidate" ] || continue
@@ -225,10 +241,10 @@ function ls-files {
     fi
 
     if [[ ${disable_git_attribute_checks:-} == true ]]; then
-      # files should be returned newline separated to avoid a "File name too long" error
-      for file in $files; do
-        echo "$file"
-      done
+      # One path per line, as the attribute check below returns them. git
+      # ls-files lists a modified file twice, and the shebang search adds a
+      # blank line when no file matched a pattern, so drop both.
+      [ -z "$files" ] || awk 'length($0) > 0 && !seen[$0]++' <<< "$files"
       return
     fi
 
@@ -283,7 +299,7 @@ function run-format {
   local args="$1" && shift
   local TIMEFORMAT="Formatted ${lang} in %lR"
 
-  local files=$(ls-files "$lang" $@)
+  local files=$(ls-files "$lang" "$@")
   if [ -n "$files" ] && [ -n "$bin" ]; then
     case "$lang" in
       'Protocol Buffer')
@@ -349,4 +365,3 @@ if [ "${BASH_SOURCE[0]}" -ef "$0" ]; then
         done
     fi
 fi
-

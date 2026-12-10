@@ -1,0 +1,13 @@
+"Bazel dependencies for the go.mod / go.work formatting example"
+
+bazel_dep(name = "rules_lint")
+bazel_dep(name = "rules_multitool", version = "1.11.1")
+
+local_path_override(
+    module_name = "rules_lint",
+    path = "../..",
+)
+
+multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(lockfile = "//tools:modfmt.lock.json")
+use_repo(multitool, "multitool")

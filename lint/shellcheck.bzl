@@ -6,10 +6,10 @@ Shellcheck is provided as a built-in tool by rules_lint. To use the built-in ver
 create the linter aspect, typically in `tools/lint/linters.bzl`:
 
 ```starlark
-load("@aspect_rules_lint//lint:shellcheck.bzl", "lint_shellcheck_aspect")
+load("@rules_lint//lint:shellcheck.bzl", "lint_shellcheck_aspect")
 
 shellcheck = lint_shellcheck_aspect(
-    binary = Label("@aspect_rules_lint//lint:shellcheck_bin",
+    binary = Label("@rules_lint//lint:shellcheck_bin",
     config = Label("//:.shellcheckrc"),
 )
 ```
@@ -19,29 +19,30 @@ load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER
 
 _MNEMONIC = "AspectRulesLintShellCheck"
 
-def shellcheck_action(ctx, executable, srcs, config, stdout, exit_code = None, options = []):
+def shellcheck_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code = None, args = []):
     """Run shellcheck as an action under Bazel.
 
     Based on https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md
 
     Args:
         ctx: Bazel Rule or Aspect evaluation context
-        executable: label of the the shellcheck program
+        executable: label of the shellcheck program
         srcs: bash files to be linted
+        transitive_srcs: depset of sourced shell files required for source resolution
         config: label of the .shellcheckrc file
         stdout: output file containing stdout of shellcheck
         exit_code: output file containing shellcheck exit code.
             If None, then fail the build when vale exits non-zero.
             See https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md#return-values
-        options: additional command-line options, see https://github.com/koalaman/shellcheck/blob/master/shellcheck.hs#L95
+        args: additional command-line options, see https://github.com/koalaman/shellcheck/blob/master/shellcheck.hs#L95
     """
-    inputs = srcs + [config]
+    inputs = depset(srcs + [config], transitive = [transitive_srcs])
 
     # Wire command-line options, see
     # https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md#options
-    args = ctx.actions.args()
-    args.add_all(options)
-    args.add_all(srcs)
+    action_args = ctx.actions.args()
+    action_args.add_all(args)
+    action_args.add_all(srcs)
     outputs = [stdout]
 
     if exit_code:
@@ -58,7 +59,7 @@ def shellcheck_action(ctx, executable, srcs, config, stdout, exit_code = None, o
             shellcheck = executable.path,
             stdout = stdout.path,
         ),
-        arguments = [args],
+        arguments = [action_args],
         mnemonic = _MNEMONIC,
         progress_message = "Linting %{label} with ShellCheck",
         tools = [executable],
@@ -68,6 +69,15 @@ def shellcheck_action(ctx, executable, srcs, config, stdout, exit_code = None, o
 def _shellcheck_aspect_impl(target, ctx):
     if not should_visit(ctx.rule, ctx.attr._rule_kinds):
         return []
+
+    transitive_sources = []
+    if hasattr(ctx.rule.attr, "deps"):
+        # rules_shell exposes sh_library sources through target.files.
+        # Provide those files as action inputs so ShellCheck can resolve `source`
+        # statements without linting deps as separate command-line arguments.
+        for dep in ctx.rule.attr.deps:
+            transitive_sources.append(dep.files)
+    transitive_srcs = depset(transitive = transitive_sources)
 
     files_to_lint = filter_srcs(ctx.rule)
     if ctx.attr._options[LintOptionsInfo].fix:
@@ -86,11 +96,11 @@ def _shellcheck_aspect_impl(target, ctx):
     # So we must run an action to generate the report separately from an action that writes the human-readable report.
     if hasattr(outputs, "patch"):
         discard_exit_code = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = _MNEMONIC, suffix = "patch_exit_code"))
-        shellcheck_action(ctx, ctx.executable._shellcheck, files_to_lint, ctx.file._config_file, outputs.patch, discard_exit_code, ["--format", "diff"])
+        shellcheck_action(ctx, ctx.executable._shellcheck, files_to_lint, transitive_srcs, ctx.file._config_file, outputs.patch, discard_exit_code, ["--format", "diff"] + ctx.attr._args)
 
-    shellcheck_action(ctx, ctx.executable._shellcheck, files_to_lint, ctx.file._config_file, outputs.human.out, outputs.human.exit_code, color_options + config_options)
+    shellcheck_action(ctx, ctx.executable._shellcheck, files_to_lint, transitive_srcs, ctx.file._config_file, outputs.human.out, outputs.human.exit_code, color_options + config_options + ctx.attr._args)
     raw_machine_report = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = _MNEMONIC, suffix = "raw_machine_report"))
-    shellcheck_action(ctx, ctx.executable._shellcheck, files_to_lint, ctx.file._config_file, raw_machine_report, outputs.machine.exit_code, config_options)
+    shellcheck_action(ctx, ctx.executable._shellcheck, files_to_lint, transitive_srcs, ctx.file._config_file, raw_machine_report, outputs.machine.exit_code, config_options + ctx.attr._args)
 
     # Shellcheck does not have a SARIF output format built-in.
     # We could use https://crates.io/crates/shellcheck-sarif but don't want to introduce a Rust dependency.
@@ -99,12 +109,13 @@ def _shellcheck_aspect_impl(target, ctx):
 
     return [info]
 
-def lint_shellcheck_aspect(binary, config, rule_kinds = ["sh_binary", "sh_library", "sh_test"]):
+def lint_shellcheck_aspect(binary, config, rule_kinds = ["sh_binary", "sh_library", "sh_test"], args = []):
     """A factory function to create a linter aspect.
 
     Attrs:
         binary: a shellcheck executable.
         config: the .shellcheckrc file
+        args: Additional options to pass to ShellCheck
     """
     return aspect(
         implementation = _shellcheck_aspect_impl,
@@ -124,6 +135,9 @@ def lint_shellcheck_aspect(binary, config, rule_kinds = ["sh_binary", "sh_librar
             ),
             "_rule_kinds": attr.string_list(
                 default = rule_kinds,
+            ),
+            "_args": attr.string_list(
+                default = args,
             ),
         },
         toolchains = [OPTIONAL_SARIF_PARSER_TOOLCHAIN],

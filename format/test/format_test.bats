@@ -4,18 +4,25 @@
 bats_load_library "bats-support"
 bats_load_library "bats-assert"
 
+setup() {
+    # Run bazel from the workspace root so BUILD_WORKING_DIRECTORY equals
+    # BUILD_WORKSPACE_DIRECTORY. format.sh cds to BUILD_WORKING_DIRECTORY, so
+    # running from a subdirectory would scope git ls-files to that subtree only.
+    cd "$(git rev-parse --show-toplevel)"
+}
+
 # No arguments: will use git ls-files
 @test "should run prettier on javascript using git ls-files" {
     run bazel run //format/test:format_JavaScript_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write examples/nodejs/eslint.config.mjs"
-    assert_output --partial "+ prettier --write examples/nodejs/src/(special_char)/[square]/hello.ts examples/nodejs/src/file-dep.ts examples/nodejs/src/file.ts"
-    assert_output --partial "+ prettier --write examples/nodejs/src/hello.tsx"
-    assert_output --partial "+ prettier --write examples/nodejs/src/hello.vue"
-    assert_output --partial "+ prettier --write .bcr/metadata.template.json"
-    assert_output --partial "+ prettier --write examples/nodejs/.swcrc"
-    assert_output --partial "+ prettier --write examples/other_formatters/src/config.json5"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/eslint.config.mjs"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/src/(special_char)/[square]/hello.ts examples/nodejs/src/file-dep.ts examples/nodejs/src/file.ts"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/src/hello.tsx"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/src/hello.vue"
+    assert_output --partial "+ prettier --write --log-level=warn .bcr/metadata.template.json .bcr/source.template.json"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/.swcrc"
+    assert_output --partial "+ prettier --write --log-level=warn examples/other_formatters/src/config.json5"
 }
 
 # File arguments: will filter with find
@@ -31,7 +38,7 @@ bats_load_library "bats-assert"
     run bazel run //format/test:format_Starlark_with_buildifier
     assert_success
 
-    assert_output --partial "+ buildifier -mode=fix BUILD.bazel"
+    assert_output --partial "buildifier -mode=fix .aspect/config.axl"
     assert_output --partial "format/private/BUILD.bazel"
 }
 
@@ -46,23 +53,26 @@ bats_load_library "bats-assert"
     run bazel run //format/test:format_Markdown_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write .bcr/README.md CONTRIBUTING.md README.md"
+    assert_output --partial "+ prettier --write --log-level=warn "
+    assert_output --partial " .bcr/README.md"
+    assert_output --partial " CONTRIBUTING.md"
+    assert_output --partial " README.md"
 }
 
 @test "should run prettier on XML" {
     run bazel run //format/test:format_XML_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write examples/java/checkstyle-suppressions.xml"
+    assert_output --partial "+ prettier --write --log-level=warn examples/java/checkstyle-suppressions.xml"
 }
 
 @test "should run prettier on CSS" {
     run bazel run //format/test:format_CSS_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write examples/nodejs/src/clean.css examples/nodejs/src/hello.css"
-    assert_output --partial "+ prettier --write examples/nodejs/src/hello.less"
-    assert_output --partial "+ prettier --write examples/nodejs/src/hello.scss"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/src/clean.css examples/nodejs/src/hello.css"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/src/hello.less"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/src/hello.scss"
 }
 
 @test "should run cue fmt on CUE" {
@@ -76,35 +86,49 @@ bats_load_library "bats-assert"
     run bazel run //format/test:format_HTML_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write examples/nodejs/src/index.html"
+    assert_output --partial "+ prettier --write --log-level=warn examples/nodejs/src/index.html"
 }
 
 @test "should run prettier on GraphQL" {
     run bazel run //format/test:format_GraphQL_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write examples/other_formatters/src/hello.graphql"
+    assert_output --partial "+ prettier --write --log-level=warn examples/other_formatters/src/hello.graphql"
 }
 
 @test "should run prettier on SQL" {
     run bazel run //format/test:format_SQL_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write examples/sql/src/hello.sql"
+    assert_output --partial "+ prettier --write --log-level=warn examples/sql/src/hello.sql"
 }
 
 @test "should run ruff on Python" {
     run bazel run //format/test:format_Python_with_ruff
     assert_success
 
-    assert_output --partial "+ ruff format --force-exclude examples/python/app/__main__.py examples/python/app/app_test.py"
+    assert_output --partial "+ ruff format --force-exclude "
+    assert_output --partial "examples/python/app/__main__.py examples/python/app/app_test.py"
+}
+
+@test "should run qmlformat on QML" {
+    run bazel run //format/test:format_QML_with_qmlformat
+    assert_success
+
+    assert_output --partial "+ qmlformat --inplace examples/qml/src/Main.qml"
 }
 
 @test "should run taplo on TOML" {
     run bazel run //format/test:format_TOML_with_taplo
     assert_success
 
-    assert_output --partial '+ taplo format _typos.toml examples/python/pyproject.toml'
+    assert_output --partial "+ taplo format"
+    assert_output --partial "_typos.toml"
+    assert_output --partial "examples/python/pyproject.toml"
+    assert_output --partial "examples/python/src/ruff.toml examples/python/src/subdir/ruff.toml"
+    assert_output --partial "examples/rust/.clippy.toml"
+    assert_output --partial "examples/toml/.taplo.toml"
+    assert_output --partial "examples/toml/src/bad.toml examples/toml/src/hello.toml"
 }
 
 @test "should run terraform fmt on HCL" {
@@ -139,14 +163,14 @@ bats_load_library "bats-assert"
     run bazel run //format/test:format_Scala_with_scalafmt
     assert_success
 
-    assert_output --partial "+ scalafmt --respect-project-filters examples/scala/src/hello.scala"
+    assert_output --partial "+ scalafmt --respect-project-filters examples/scala/src/App.scala examples/scala/src/Foo.scala"
 }
 
 @test "should run gofmt on Go" {
     run bazel run //format/test:format_Go_with_gofmt
     assert_success
 
-    assert_output --partial "+ gofmt -w examples/go/src/hello.go"
+    assert_output --partial "+ gofmt -w examples/go/src/greeting.go examples/go/src/hello.go"
 }
 
 @test "should run clang-format on C++" {
@@ -167,7 +191,8 @@ bats_load_library "bats-assert"
     run bazel run //format/test:format_Shell_with_shfmt
     assert_success
 
-    assert_output --partial "+ shfmt -w --apply-ignore .github/workflows/release_prep.sh"
+    assert_output --partial "+ shfmt -w --apply-ignore "
+    assert_output --partial ".github/workflows/release_prep.sh"
     assert_output --partial "examples/shell/src/hello.sh"
     assert_output --partial "examples/shell/src/hello_sh"
 }
@@ -192,7 +217,21 @@ bats_load_library "bats-assert"
     run bazel run //format/test:format_YAML_with_yamlfmt
     assert_success
 
-    assert_output --partial "+ yamlfmt .aspect/workflows/config.yaml"
+    assert_output --partial "+ yamlfmt .bcr/presubmit.yml"
+}
+
+@test "should run stree on Ruby" {
+    run bazel run //format/test:format_Ruby_with_stree
+    assert_success
+
+    assert_output --partial "+ stree write examples/ruby/src/hello.rb"
+}
+
+@test "should check Ruby formatting with stree" {
+    run bazel run //format/test:format_Ruby_with_stree.check examples/ruby/src/hello.rb
+    assert_success
+
+    assert_output --partial "+ stree check examples/ruby/src/hello.rb"
 }
 
 @test "should run rustfmt on Rust" {
@@ -206,7 +245,7 @@ bats_load_library "bats-assert"
     run bazel run //format/test:format_Gherkin_with_prettier
     assert_success
 
-    assert_output --partial "+ prettier --write examples/other_formatters/src/hello.feature"
+    assert_output --partial "+ prettier --write --log-level=warn examples/other_formatters/src/hello.feature"
 }
 
 @test "should run fantomas on F#" {
@@ -221,4 +260,32 @@ bats_load_library "bats-assert"
     assert_success
 
     assert_output --partial "+ csharpier format examples/csharp/src/hello.cs"
+}
+
+@test "should run pkl on Pkl" {
+    run bazel run //format/test:format_Pkl_with_pkl
+    assert_success
+
+    assert_output --partial "pkl format --write examples/pkl/src/cats.pkl"
+}
+
+@test "should run modfmt on Go Module" {
+    run bazel run //format/test:format_Go_Module_with_modfmt
+    assert_success
+
+    assert_output --partial "+ modfmt -w examples/go-module/go.mod"
+}
+
+@test "should run nixfmt on Nix" {
+    run bazel run //format/test:format_Nix_with_nixfmt
+    assert_success
+
+    assert_output --partial "+ nixfmt examples/nix/src/hello.nix"
+}
+
+@test "should check Nix formatting with nixfmt" {
+    run bazel run //format/test:format_Nix_with_nixfmt.check
+    assert_success
+
+    assert_output --partial "+ nixfmt --check examples/nix/src/hello.nix"
 }

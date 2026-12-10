@@ -1,14 +1,13 @@
 "Module extensions for use with bzlmod"
 
-load("@aspect_tools_telemetry_report//:defs.bzl", "TELEMETRY")  # buildifier: disable=load
-load("@bazel_features//:features.bzl", "bazel_features")
-
 # buildifier: disable=bzl-visibility
 load("@bazel_lib//lib/private:extension_utils.bzl", "extension_utils")
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive", "http_file", "http_jar")
 load(
     "//tools/toolchains:register.bzl",
+    "DEFAULT_GOPACKAGESDRIVER_REPOSITORY",
     "DEFAULT_SARIF_PARSER_REPOSITORY",
+    "register_gopackagesdriver_toolchains",
     "register_sarif_parser_toolchains",
 )
 load(":vale_library.bzl", "VALE_STYLE_DATA")
@@ -20,21 +19,21 @@ def _public_build_file_content(line):
 def _lint_extension_impl(mctx):
     for mod in mctx.modules:
         for r in mod.tags.cppcheck:
-            # Download cppcheck premium tar files for different platforms
-            # Even though cppcheckpremium is downloaded, it behaves like the free version, if we do not
-            # provide a cppcheck.cfg file and license key.
-
+            # cppcheck premium behaves like the free version and does not require a license,
+            # if cppcheck.cfg is removed.
             http_archive(
                 name = r.linux,
-                build_file_content = _public_build_file_content("""filegroup(name = "files", srcs = glob(["**"], exclude = ["cppcheck.cfg"]))"""),
+                build_file_content = _public_build_file_content("""filegroup(name = "files", srcs = glob(["**"]))"""),
                 integrity = "sha256-IqQ3Iofw6LoHh4YcdbN0m3tjg6utCiey7nGaOaPMv/I=",
+                patch_cmds = ["rm -f cppcheck.cfg"],
                 strip_prefix = "cppcheckpremium-25.8.3",
                 urls = ["https://files.cppchecksolutions.com/25.8.3/ubuntu-22.04/cppcheckpremium-25.8.3-amd64.tar.gz"],
             )
             http_archive(
                 name = r.macos,
-                build_file_content = _public_build_file_content("""filegroup(name = "files", srcs = glob(["**"], exclude = ["cppcheck.cfg"]))"""),
+                build_file_content = _public_build_file_content("""filegroup(name = "files", srcs = glob(["**"]))"""),
                 integrity = "sha256-PEtm/DxKNZNJJuZE+56AZ80R22sZjZoziekAmR7FhNk=",
+                patch_cmds = ["rm -f cppcheck.cfg"],
                 strip_prefix = "cppcheckpremium",
                 urls = ["https://files.cppchecksolutions.com/25.8.3/cppcheckpremium-25.8.3-macos-15.tar.gz"],
             )
@@ -104,6 +103,8 @@ def _lint_extension_impl(mctx):
                     url = style["url"].format(style["version"]),
                 )
 
+    return mctx.extension_metadata(reproducible = True)
+
 tools = module_extension(
     implementation = _lint_extension_impl,
     tag_classes = {
@@ -126,13 +127,80 @@ def _toolchains_extension_impl(mctx):
         get_version_fn = lambda attr: None,
     )
 
-    if bazel_features.external_deps.extension_metadata_has_reproducible:
-        return mctx.extension_metadata(reproducible = True)
-    return mctx.extension_metadata()
+    extension_utils.toolchain_repos_bfs(
+        mctx = mctx,
+        get_tag_fn = lambda tags: tags.gopackagesdriver,
+        toolchain_name = "gopackagesdriver",
+        toolchain_repos_fn = lambda name, version: register_gopackagesdriver_toolchains(name = name, register = False),
+        get_version_fn = lambda attr: None,
+    )
+
+    return mctx.extension_metadata(reproducible = True)
 
 toolchains = module_extension(
     implementation = _toolchains_extension_impl,
     tag_classes = {
+        "gopackagesdriver": tag_class(attrs = {"name": attr.string(default = DEFAULT_GOPACKAGESDRIVER_REPOSITORY)}),
         "sarif_parser": tag_class(attrs = {"name": attr.string(default = DEFAULT_SARIF_PARSER_REPOSITORY)}),
+    },
+)
+
+def _rulesets_repo_impl(rctx):
+    build = 'load("@bazel_skylib//:bzl_library.bzl", "bzl_library")\n'
+    for language in ["rust", "scala"]:
+        ruleset = "rules_" + language
+        repository = getattr(rctx.attr, ruleset)
+        if repository:
+            rctx.template(language + ".bzl", Label("//lint/private:" + language + ".bzl.tpl"), {"{" + ruleset + "}": repository})
+        else:
+            rctx.file(language + ".bzl", ruleset + " = None\n")
+        build += 'bzl_library(name = "{0}", srcs = ["{0}.bzl"], visibility = ["//visibility:public"])\n'.format(language)
+    rctx.file("BUILD.bazel", build)
+
+_rulesets_repo = repository_rule(
+    implementation = _rulesets_repo_impl,
+    attrs = {
+        "rules_rust": attr.string(),
+        "rules_scala": attr.string(),
+    },
+)
+
+def _rulesets_extension_impl(mctx):
+    repositories = {}
+    for mod in mctx.modules:
+        for language in ["rust", "scala"]:
+            tags = getattr(mod.tags, language)
+            if not tags:
+                continue
+            if not mod.is_root:
+                fail("Only the root module may use the rulesets.{} tag, but {} does. Pass dev_dependency = True to its use_extension call.".format(language, mod.name))
+            if len(tags) > 1:
+                fail("The root module uses the rulesets.{} tag more than once.".format(language))
+            ruleset = "rules_" + language
+
+            # Resolve using the caller's mapping, then preserve the exact repository identity.
+            # buildifier: disable=canonical-repository
+            repositories[ruleset] = "@@" + getattr(tags[0], ruleset).repo_name
+
+    _rulesets_repo(name = "rules_lint_rulesets", **repositories)
+    return mctx.extension_metadata(reproducible = True)
+
+rulesets = module_extension(
+    implementation = _rulesets_extension_impl,
+    doc = """Selects the language repositories used by your targets, without adding language dependencies.
+
+Only the root module may configure these tags. Reusable modules must pass
+`dev_dependency = True` to `use_extension`, so their choices do not affect consumers.
+Omit tags for languages you do not use; their providers and helpers are never loaded.
+""",
+    tag_classes = {
+        "rust": tag_class(
+            doc = "Points Clippy at the rules_rust repository supplied by rules_rs. See docs/linting.md.",
+            attrs = {"rules_rust": attr.label(mandatory = True, doc = "Any label in your rules_rust repository, typically @rules_rust.")},
+        ),
+        "scala": tag_class(
+            doc = "Points Scalafix at the rules_scala repository used to build your Scala targets. See docs/linting.md.",
+            attrs = {"rules_scala": attr.label(mandatory = True, doc = "Any label in your rules_scala repository, typically @rules_scala.")},
+        ),
     },
 )

@@ -1,5 +1,5 @@
 # buildifier: disable=bzl-visibility
-load("@aspect_rules_lint//lint/private:machine_report_testing.bzl", "report_test")
+load("@rules_lint//lint/private:machine_report_testing.bzl", "report_test")
 load("//test:machine_output.bzl", "machine_clippy_report")
 load("//tools/lint:linters.bzl", "clippy_test")
 
@@ -8,6 +8,11 @@ package(default_visibility = ["//visibility:public"])
 clippy_test(
     name = "clippy_ok_binary",
     srcs = ["//src:ok_binary"],
+)
+
+clippy_test(
+    name = "clippy_ok_binary_with_generated_inputs",
+    srcs = ["//src:ok_binary_with_generated_inputs"],
 )
 
 clippy_test(
@@ -31,8 +36,7 @@ clippy_test(
 clippy_test(
     name = "clippy_bad_binary",
     srcs = ["//src:bad_binary"],
-    # The aspect action fails and Bazel won't even run the test.
-    tags = ["manual"],
+    expected_exit_code = 1,
 )
 
 clippy_test(
@@ -43,26 +47,25 @@ clippy_test(
 clippy_test(
     name = "clippy_bad_library",
     srcs = ["//src:bad_lib"],
-    # The aspect action fails and Bazel won't even run the test.
-    tags = ["manual"],
+    expected_exit_code = 1,
 )
 
 clippy_test(
     name = "clippy_bad_test",
     srcs = ["//src:bad_test"],
-    tags = ["manual"],  # has non-empty output but exit code 0
+    expected_exit_code = 1,
 )
 
 clippy_test(
     name = "clippy_binary_with_warning_and_error",
     srcs = ["//src:binary_with_warning_and_error"],
-    tags = ["manual"],  # has non-empty output but exit code 0
+    expected_exit_code = 1,
 )
 
 clippy_test(
     name = "clippy_warning_lib",
     srcs = ["//src:warning_lib"],
-    tags = ["manual"],  # has non-empty output but exit code 0
+    expected_exit_code = 1,
 )
 
 clippy_test(
