@@ -24,7 +24,9 @@ esac
 
 bazel "$@" build --lockfile_mode=off \
   "//tools/release:gopackagesdriver-${os}-${arch}" \
-  "//tools/release:sarif_parser-${os}-${arch}"
+  "//tools/release:sarif_parser-${os}-${arch}" \
+  "//tools/release:gopackagesdriver-${os}-${arch}_hashes" \
+  "//tools/release:sarif_parser-${os}-${arch}_hashes"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/release" "$fixture/consumer" "$fixture/distdir"
@@ -37,6 +39,8 @@ tar -cf - --exclude='bazel-*' -C examples/go . |
 for tool in gopackagesdriver sarif_parser; do
   binary="$(bazel "$@" cquery --lockfile_mode=off --output=files "//tools/release:${tool}-${os}-${arch}")"
   cp "$binary" "$fixture/distdir/"
+  checksum="$(bazel "$@" cquery --lockfile_mode=off --output=files "//tools/release:${tool}-${os}-${arch}_hashes")"
+  cp "$checksum" "$fixture/distdir/"
 done
 
 python3 - "$fixture" <<'PY'
@@ -49,10 +53,15 @@ release = fixture / "release"
 module = release / "MODULE.bazel"
 module.write_text(module.read_text().replace("IS_RELEASE = False", "IS_RELEASE = True"))
 (release / "tools/version.bzl").write_text('VERSION = "0.0.0-test"\nIS_PRERELEASE = False\n')
-integrity = {
-    binary.name: hashlib.sha256(binary.read_bytes()).hexdigest()
-    for binary in (fixture / "distdir").iterdir()
-}
+integrity = {}
+for binary in (fixture / "distdir").iterdir():
+    if binary.name.endswith(".sha256"):
+        continue
+    checksum = (binary.parent / (binary.name + ".sha256")).read_text().split()
+    expected = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if checksum != [expected, binary.name]:
+        raise SystemExit(f"Invalid release checksum for {binary.name}: {checksum!r}")
+    integrity[binary.name] = checksum[0]
 (release / "tools/integrity.bzl").write_text(f"RELEASED_BINARY_INTEGRITY = {integrity!r}\n")
 consumer_module = fixture / "consumer/MODULE.bazel"
 consumer_module.write_text(consumer_module.read_text().replace('path = "../.."', 'path = "../release"'))
