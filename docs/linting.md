@@ -22,6 +22,88 @@ Finally, register those linter aspects in the lint runner. See details below.
 
 [multitool]: https://registry.bazel.build/modules/rules_multitool
 
+## Rust and Scala
+
+Rust and Scala lint integrations now ship in the single `rules_lint` module.
+Remove the `rules_lint_rust` / `rules_lint_scala` dependencies and any overrides
+for them. These sidecar modules no longer receive releases; existing BCR versions
+remain available. Users of the older `aspect_rules_lint_*` names should migrate
+in the same way.
+
+The `rulesets` extension takes a label in the language repository your project
+already uses. It generates a small adapter that loads that repository's exact
+providers and helpers. It does not add a `bazel_dep` or choose a language ruleset
+version. Omit a language's tag if you do not use it: its adapter contains no
+language loads, and rules_lint does not fetch that language's ruleset.
+
+### Rust (Clippy)
+
+Keep your existing rules_rs and toolchain setup. Its extension provides the
+rules_rust repository that implements your Rust targets:
+
+```starlark
+rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
+use_repo(rules_rust, "rules_rust")
+
+lint_rulesets = use_extension("@rules_lint//lint:extensions.bzl", "rulesets")
+lint_rulesets.rust(rules_rust = "@rules_rust")
+```
+
+Change the Clippy load to:
+
+```starlark
+load("@rules_lint//lint:clippy.bzl", "lint_clippy_aspect")
+```
+
+Use the repository that actually builds your targets, including its local name
+if renamed. Provider identities are specific to a repository; the aspect skips
+targets built by a different Rust ruleset, and `lint_test` reports the missing
+lint report. This integration still requires the rules_rs fork's
+`rust_clippy_action(captured_exit_code_file = ...)` API. The extension does not
+make upstream rules_rust API-compatible. The experimental `lint/rules_rust`
+integration remains separate development code and is not a published module.
+
+See [the Rust example](../examples/rust/MODULE.bazel) for full setup.
+
+### Scala (Scalafix)
+
+Keep your `rules_scala` dependency and Scala toolchain / Maven setup. Add:
+
+```starlark
+lint_rulesets = use_extension("@rules_lint//lint:extensions.bzl", "rulesets")
+lint_rulesets.scala(rules_scala = "@rules_scala")
+```
+
+Change the Scalafix load to:
+
+```starlark
+load("@rules_lint//lint:scalafix.bzl", "lint_scalafix_aspect")
+```
+
+The adapter uses your rules_scala's `SemanticdbInfo` and toolchain type. Semantic
+rules still require `enable_semanticdb = True` and
+`semanticdb_bundle_in_jar = True` on your Scala toolchain. See
+[the Scala example](../examples/scala/MODULE.bazel) and the
+[Scalafix API](../lint/scalafix.bzl) for syntactic / semantic configuration.
+
+### Reusable modules
+
+Only the root module may select language repositories. In a reusable module
+(for example one published to BCR), pass `dev_dependency = True` to
+`use_extension` so its lint setup is ignored by consumers:
+
+```starlark
+lint_rulesets = use_extension(
+    "@rules_lint//lint:extensions.bzl",
+    "rulesets",
+    dev_dependency = True,
+)
+lint_rulesets.scala(rules_scala = "@rules_scala")
+```
+
+Configure each language at most once in the root module. Missing configuration
+fails with setup instructions when the corresponding aspect factory is called.
+
 ## Usage
 
 ### 1. Linter as Code Review Bot

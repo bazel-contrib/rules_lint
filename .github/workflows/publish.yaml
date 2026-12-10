@@ -1,37 +1,26 @@
 # See https://github.com/bazel-contrib/publish-to-bcr
 name: Publish to BCR
 
-# Manual-retry entrypoint only. The release flow publishes via
-# release-module.yaml, which calls the publish-to-bcr reusable workflow
-# directly (the tag.yaml -> release.yml -> release-module.yaml chain already
-# uses three of GitHub's four reusable-workflow nesting levels, leaving no room
-# for this wrapper in between). Dispatch this workflow from the GitHub UI to
-# re-publish a release whose BCR publish failed.
+# Manual retry for the single root module. Normal releases publish from release.yml.
 on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'The tag to publish, e.g. "v2.8.0" or "scala-v1.0.0".'
+        description: 'The tag to publish, e.g. "v2.8.0".'
         required: true
-        type: string
-      tag_prefix:
-        description: 'Prefix stripped from the tag to get the version, e.g. "v" or "scala-v".'
-        required: true
-        default: "v"
-        type: string
-      module_roots:
-        description: |
-          Newline-separated module roots to publish, e.g. "." for the root
-          rules_lint module or "lint/scala" for rules_lint_scala.
-          Required because this repo hosts several separately versioned
-          modules: each release tag belongs to exactly one of them, so the
-          publish must name which module the tag's version applies to.
-        required: true
-        default: "."
         type: string
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate root release tag
+        env:
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
   publish:
+    needs: validate
     # SLSA trusted-builder reusable workflows MUST be referenced by a semantic
     # version tag, not a commit SHA: slsa-verifier reads the builder ref from the
     # provenance and rejects a bare SHA ("unexpected ref type"), which breaks the
@@ -40,8 +29,8 @@ jobs:
     with:
       draft: false
       tag_name: ${{ inputs.tag_name }}
-      tag_prefix: ${{ inputs.tag_prefix }}
-      module_roots: ${{ inputs.module_roots }}
+      tag_prefix: "v"
+      module_roots: "."
       # GitHub repository which is a fork of the upstream where the Pull Request will be opened.
       registry_fork: bazel-contrib/bazel-central-registry
       author_name: bazel-contrib-bot
