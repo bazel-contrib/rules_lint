@@ -68,10 +68,14 @@ Some languages have dialects:
     - `javascript` includes TypeScript, TSX, and JSON.
     - `css` includes Less and Sass.
 
+Each language uses its listed formatter's default flags. To use another supported formatter
+with its default flags, also set `{{language}}_formatter`, for example `sql_formatter = "sqlfluff"`.
+Supported formatters: {formatters}.
+
 **Do not call the `languages` rule directly, it exists only to document the attributes.**
 
 [GitHub Linguist]: https://github.com/github-linguist/linguist/blob/559a6426942abcae16b6d6b328147476432bf6cb/lib/linguist/languages.yml
-""",
+""".format(formatters = ", ".join(["`{}`".format(t) for t in sorted(FIX_FLAGS.keys())])),
     attrs = {
         to_attribute_name(key): attr.label(
             doc = "a `{0}` binary, or any other tool that has a matching command-line interface. {1}".format(

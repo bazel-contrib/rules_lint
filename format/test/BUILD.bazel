@@ -1,9 +1,8 @@
-load("@bazel_skylib//lib:sets.bzl", "sets")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//format:defs.bzl", "format_multirun", "format_test")
-load("//format/private:formatter_binary.bzl", "TOOLS")
+load("//format/private:formatter_binary.bzl", "FIX_FLAGS")
 load(":format_test_attrs_test.bzl", "test_attrs_test")
 
 sh_test(
@@ -12,7 +11,8 @@ sh_test(
     data = ["//format/private:format"],
 )
 
-UNIQUE_TOOLS = sets.to_list(sets.make(TOOLS.values() + ["sqlfluff"]))
+# Every supported formatter, including those selected with {language}_formatter.
+UNIQUE_TOOLS = FIX_FLAGS.keys()
 
 # Avoid depending on a bunch of actual tools in the root module.
 # That's the job of the example/ submodule.
