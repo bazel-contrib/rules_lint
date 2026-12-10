@@ -112,6 +112,8 @@ class PipelineTest(unittest.TestCase):
 
     def test_root_tests_use_bazel_and_the_requested_version(self):
         self.write(self.root / "fixture", "original")
+        self.write(self.root / "tools/release/test_optional_rulesets.sh",
+                   "bazel optional-rulesets-probe\n")
         self.commit()
         self.write(self.tools / "bazel", TOOL, executable=True)
         original_which = shutil.which
@@ -121,7 +123,10 @@ class PipelineTest(unittest.TestCase):
             for version in ("7.x", "8.x", "9.x"):
                 with patch.dict(os.environ, {"USE_BAZEL_VERSION": version}):
                     self.assertEqual(pipeline.run(self.root, ".", ["test"]), 0)
-        self.assertEqual([version for _, version in self.calls()], ["7.x", "8.x", "9.x"])
+        self.assertEqual([version for _, version in self.calls()],
+                         ["7.x", "7.x", "8.x", "8.x", "9.x", "9.x"])
+        self.assertEqual([args for args, _ in self.calls()[1::2]],
+                         [["optional-rulesets-probe"]] * 3)
         for args, _ in self.calls():
             self.assertNotIn("--build_tests_only", args)
         self.assertEqual((self.root / "fixture").read_text(), "original")
