@@ -4,9 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-bazel "$@" mod graph > /tmp/rules-lint-module-graph-$$
-trap 'rm -f /tmp/rules-lint-module-graph-$$' EXIT
-if grep -E 'rules_(rust|scala)@' /tmp/rules-lint-module-graph-$$; then
+graph="$(mktemp)"
+trap 'rm -f "$graph"' EXIT
+bazel "$@" mod graph > "$graph"
+if grep -E 'rules_(rust|scala)@' "$graph"; then
   echo 'The language-free root must not depend on rules_rust or rules_scala' >&2
   exit 1
 fi
