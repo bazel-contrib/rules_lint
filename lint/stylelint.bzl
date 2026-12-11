@@ -136,7 +136,9 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
         outputs = [stderr]
         action_args = ctx.actions.args()
         action_args.add_all(args)
-        action_args.add_all(srcs)
+
+        # rules_js runs from the bin tree; generated execpaths repeat that prefix.
+        action_args.add_all([src.short_path for src in srcs])
 
         if exit_code:
             command = "{stylelint} $@ 2>{stderr}; echo $? >" + exit_code.path
