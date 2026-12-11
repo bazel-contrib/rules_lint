@@ -1,8 +1,9 @@
 "Demonstrates how to enforce zero-lint-tolerance policy with tests"
 
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+
 # buildifier: disable=bzl-visibility
 load("@rules_lint//lint/private:machine_report_testing.bzl", "report_test")  # @unused: used in commented-out tests
-load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_python//python:defs.bzl", "py_library", "py_test")
 load(
     "//tools/lint:linters.bzl",
