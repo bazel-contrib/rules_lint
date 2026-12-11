@@ -9,12 +9,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 
 # FIXME: These Bats suites already failed before the migration from GHA.
 BATS_EXCLUDED = {"examples/python", "examples/cpp", "examples/java", "examples/shell"}
 # TODO: Upgrade these checks once their dependencies support Bazel 9.
 BAZEL_8 = {
+    "test": {"examples/cpp", "examples/csharp", "examples/fsharp", "examples/java", "examples/kotlin", "examples/nodejs", "examples/shell"},
     "format": {"examples/csharp", "examples/fsharp", "examples/nodejs"},
     "lint": {"examples/cpp", "examples/kotlin", "examples/nodejs"},
     "integration": {"examples/java", "examples/shell", "examples/kotlin", "examples/nodejs", "format"},
@@ -26,6 +28,11 @@ def discover(root):
 
     def add(folder, check):
         checks.setdefault(folder, []).append(check)
+
+    # Discover Bazel-only examples too. Query tests at runtime so examples with
+    # no test targets can skip explicitly without hiding query/load failures.
+    for module in sorted((root / "examples").glob("*/MODULE.bazel")):
+        add(module.parent.relative_to(root).as_posix(), "test")
 
     # Combine all entry points into one job per example.
     for tool in ("format", "lint"):
@@ -73,15 +80,30 @@ def pipeline(root):
     return {"steps": [examples, ruleset]}
 
 
+def report_test_failures(folder):
+    # lint_test records expected/actual exit codes in JUnit, not its stdout.
+    for report in sorted((folder / "bazel-testlogs").rglob("test.xml")):
+        try:
+            root = ET.parse(report).getroot()
+        except (ET.ParseError, OSError) as error:
+            print(f"Could not read {report}: {error}", flush=True)
+            continue
+        for failure in root.iter():
+            if failure.tag in ("failure", "error"):
+                print(f"--- {report.relative_to(folder)}: {failure.get('message', failure.text or '')}", flush=True)
+
+
 def run(root, folder, checks):
     is_root_test = folder == "." and checks == ["test"]
     expected = discover(root)
     if not is_root_test and (folder not in expected or checks != expected[folder]):
         raise ValueError("Expected a discovered example and its complete check list")
-    required_tools = ("git", "bazel") if is_root_test else ("git", "bazel", "aspect", "bats")
+    required_tools = ["git", "bazel"]
+    if any(check in checks for check in ("format", "lint", "integration")):
+        required_tools.append("aspect")
+    if "integration" in checks:
+        required_tools.append("bats")
     for tool in required_tools:
-        if tool == "bats" and "integration" not in checks:
-            continue
         if not shutil.which(tool):
             raise RuntimeError(f"Required agent tool missing: {tool}")
 
@@ -108,7 +130,7 @@ def run(root, folder, checks):
             "aspect": 'task="$1"; shift\nexec {real} "$task" --remote=none --buildkite-annotations:enabled=false --artifact-upload:enabled=false --workflows:enabled=false "$@"\n',
             "bazel": 'exec {real} "$@"\n',
         }.items():
-            if tool == "aspect" and is_root_test:
+            if tool == "aspect" and "aspect" not in required_tools:
                 continue
             path = wrappers / tool
             # Bats uses FD 3 for TAP output. A newly started Bazel server must
@@ -118,6 +140,10 @@ def run(root, folder, checks):
             ))
             path.chmod(0o755)
         env["PATH"] = str(wrappers) + os.pathsep + env["PATH"]
+
+        def restore_fixtures():
+            subprocess.run(["git", "reset", "--hard", "--quiet", commit], cwd=checkout, check=True)
+            subprocess.run(["git", "clean", "-fd", "--quiet"], cwd=checkout, check=True)
 
         commands = {
             "format": [
@@ -132,8 +158,23 @@ def run(root, folder, checks):
             ],
             "integration": [["bats", "./test"]],
             # Build non-test targets too; release-only targets are tagged manual.
-            "test": [["bazel", "test", "--config=ci", "--test_output=errors", "//..."]],
+            "test": [
+                ["bazel", "test", "--config=ci", "--test_output=errors", "//..."],
+                ["bash", "tools/release/test_optional_rulesets.sh"],
+            ] if is_root_test else [
+                # Fixtures intentionally violate lint rules; assert their captured
+                # exit codes/reports instead of failing the aspect during analysis.
+                ["bazel", "test", "--build_tests_only", "--test_output=errors", "--@rules_lint//lint:fail_on_violation=false", "//..."],
+            ],
         }
+        if folder == "examples/nodejs":
+            # The CI config serializes Oxlint's large JS-plugin arena reservations.
+            commands["test"][0].insert(2, "--config=ci")
+            commands["test"].append([
+                "bazel", "test", "--config=ci", "--test_output=errors",
+                "--@rules_lint//lint:fix", "--@rules_lint//lint:fail_on_violation",
+                "//test:stylelint_no_violations",
+            ])
         failed = False
         for check in checks:
             env.pop("USE_BAZEL_VERSION", None)
@@ -141,14 +182,27 @@ def run(root, folder, checks):
                 env["USE_BAZEL_VERSION"] = "8.x"
             elif original_version:
                 env["USE_BAZEL_VERSION"] = original_version
+            if check == "test" and not is_root_test:
+                restore_fixtures()
+                query = ["bazel", "query", "tests(//...)"]
+                print(f"--- {folder}: {shlex.join(query)}", flush=True)
+                result = subprocess.run(query, cwd=checkout / folder, env=env, text=True, stdout=subprocess.PIPE)
+                if result.returncode:
+                    failed = True
+                    continue
+                if not result.stdout.strip():
+                    print(f"--- {folder}: no Bazel test targets", flush=True)
+                    continue
+                print(result.stdout, end="", flush=True)
             for command in commands[check]:
                 print(f"--- {folder}: {shlex.join(command)}", flush=True)
                 # Restore fixtures inside our disposable clone: --fix and
                 # format intentionally mutate source files.
-                subprocess.run(["git", "reset", "--hard", "--quiet", commit], cwd=checkout, check=True)
-                subprocess.run(["git", "clean", "-fd", "--quiet"], cwd=checkout, check=True)
+                restore_fixtures()
                 result = subprocess.run(command, cwd=checkout / folder, env=env)
                 failed |= result.returncode != 0
+                if result.returncode and command[:2] == ["bazel", "test"]:
+                    report_test_failures(checkout / folder)
         return int(failed)
 
 

@@ -11,11 +11,22 @@ remains open. The example caps Oxlint at one worker per invocation and serialize
 Bazel CI actions so multiple arena reservations do not compete for host memory.
 The checkout must be accessible to the Docker daemon for the bind mount.
 
-The pipeline discovers `examples/**/tools/format`, `examples/**/tools/lint`,
-and `examples/**/test/**/*.bats`. Two groups run concurrently after setup:
+The pipeline discovers top-level example `MODULE.bazel` files,
+`examples/**/tools/format`, `examples/**/tools/lint`, and
+`examples/**/test/**/*.bats`. Two groups run concurrently after setup:
 
 - **Examples**: one job per example, exercising both Bazel and Aspect CLI
-  format/lint entry points, plus Bats where enabled.
+  format/lint entry points, Bazel tests, plus Bats where enabled. Each module
+  queries `tests(//...)` and runs `bazel test //...` when targets exist, including
+  machine-report SARIF tool-name/URI assertions. Example tests use
+  `--build_tests_only`: lint fixtures can carry Clang-only compile flags that
+  the host GCC cannot compile; every selected test and its dependencies still
+  build. Root tests continue to build non-test targets too. Successful empty queries skip
+  explicitly; query failures and test failures fail the job. Lint violations
+  remain captured (`fail_on_violation=false`) so intentionally bad fixtures can
+  assert their expected reports and exit codes. Existing Bats exclusions do not
+  exclude Bazel tests. Failed tests also print their JUnit assertion messages,
+  including expected/actual linter exit codes.
 - **Ruleset tests**: root Bazel tests on 7.x, 8.x, and 9.x, plus `format/test`.
   Non-test targets are built too; release-only targets are tagged `manual`
   to avoid building binaries for other platforms.

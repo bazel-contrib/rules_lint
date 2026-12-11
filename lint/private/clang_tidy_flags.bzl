@@ -57,3 +57,53 @@ def update_flag(flag, msvc):
         # strip all other microsoft params
         return []
     return flags
+
+def split_resource_dir_args(compiler_args):
+    """Splits -resource-dir out of the compiler arguments.
+
+    clang-tidy adds its own default -resource-dir unless it finds one among the
+    compiler arguments on its command line. It doesn't look inside a --config
+    file, which the Clang driver only reads later, and the default it adds then
+    wins. With a hermetic toolchain that passes -resource-dir, Clang's builtin
+    headers (stddef.h, ...) are then not found.
+
+    Only top-level options are split out. An -X option (-Xclang, -Xpreprocessor,
+    ...) and the argument it forwards stay together with the other arguments.
+
+    Args:
+        compiler_args: list of compiler arguments
+
+    Returns:
+        A tuple of the -resource-dir arguments and all other arguments.
+    """
+    resource_dir_args = []
+    other_args = []
+    is_resource_dir_value = False
+    is_forwarded_value = False
+    for arg in compiler_args:
+        if is_resource_dir_value:
+            resource_dir_args.append(arg)
+            is_resource_dir_value = False
+        elif is_forwarded_value:
+            other_args.append(arg)
+            is_forwarded_value = False
+        elif arg == "-resource-dir":
+            resource_dir_args.append(arg)
+            is_resource_dir_value = True
+        elif arg.startswith("-resource-dir="):
+            resource_dir_args.append(arg)
+        else:
+            other_args.append(arg)
+            is_forwarded_value = _forwards_next_arg(arg)
+    return resource_dir_args, other_args
+
+def _forwards_next_arg(arg):
+    """Whether arg is an -X option that forwards the next argument.
+
+    Most -X options (-Xclang, -Xarch_<arch>, ...) take the next argument, and so
+    does -Xopenmp-target=<triple>. Joined forms such as -Xclang=<arg> and the
+    -X, -Xparser and -Xcompiler flags don't.
+    """
+    if not arg.startswith("-X") or arg in ("-X", "-Xparser", "-Xcompiler"):
+        return False
+    return "=" not in arg or arg.startswith("-Xopenmp-target=")

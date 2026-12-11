@@ -144,3 +144,63 @@ toolchains = module_extension(
         "sarif_parser": tag_class(attrs = {"name": attr.string(default = DEFAULT_SARIF_PARSER_REPOSITORY)}),
     },
 )
+
+def _rulesets_repo_impl(rctx):
+    build = 'load("@bazel_skylib//:bzl_library.bzl", "bzl_library")\n'
+    for language in ["rust", "scala"]:
+        ruleset = "rules_" + language
+        repository = getattr(rctx.attr, ruleset)
+        if repository:
+            rctx.template(language + ".bzl", Label("//lint/private:" + language + ".bzl.tpl"), {"{" + ruleset + "}": repository})
+        else:
+            rctx.file(language + ".bzl", ruleset + " = None\n")
+        build += 'bzl_library(name = "{0}", srcs = ["{0}.bzl"], visibility = ["//visibility:public"])\n'.format(language)
+    rctx.file("BUILD.bazel", build)
+
+_rulesets_repo = repository_rule(
+    implementation = _rulesets_repo_impl,
+    attrs = {
+        "rules_rust": attr.string(),
+        "rules_scala": attr.string(),
+    },
+)
+
+def _rulesets_extension_impl(mctx):
+    repositories = {}
+    for mod in mctx.modules:
+        for language in ["rust", "scala"]:
+            tags = getattr(mod.tags, language)
+            if not tags:
+                continue
+            if not mod.is_root:
+                fail("Only the root module may use the rulesets.{} tag, but {} does. Pass dev_dependency = True to its use_extension call.".format(language, mod.name))
+            if len(tags) > 1:
+                fail("The root module uses the rulesets.{} tag more than once.".format(language))
+            ruleset = "rules_" + language
+
+            # Resolve using the caller's mapping, then preserve the exact repository identity.
+            # buildifier: disable=canonical-repository
+            repositories[ruleset] = "@@" + getattr(tags[0], ruleset).repo_name
+
+    _rulesets_repo(name = "rules_lint_rulesets", **repositories)
+    return mctx.extension_metadata(reproducible = True)
+
+rulesets = module_extension(
+    implementation = _rulesets_extension_impl,
+    doc = """Selects the language repositories used by your targets, without adding language dependencies.
+
+Only the root module may configure these tags. Reusable modules must pass
+`dev_dependency = True` to `use_extension`, so their choices do not affect consumers.
+Omit tags for languages you do not use; their providers and helpers are never loaded.
+""",
+    tag_classes = {
+        "rust": tag_class(
+            doc = "Points Clippy at the rules_rust repository supplied by rules_rs. See docs/linting.md.",
+            attrs = {"rules_rust": attr.label(mandatory = True, doc = "Any label in your rules_rust repository, typically @rules_rust.")},
+        ),
+        "scala": tag_class(
+            doc = "Points Scalafix at the rules_scala repository used to build your Scala targets. See docs/linting.md.",
+            attrs = {"rules_scala": attr.label(mandatory = True, doc = "Any label in your rules_scala repository, typically @rules_scala.")},
+        ),
+    },
+)

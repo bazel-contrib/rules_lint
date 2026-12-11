@@ -13,9 +13,13 @@
 .
 # Don't end with an empty object
 | rtrimstr("\n")
+| if . == "" then error("No SHA256 checksum records") else . end
 | split("\n")
 | map(
-    split(" ")
-    | {"key": .[1], "value": .[0]}
+    if test("^[0-9a-fA-F]{64}[ \\t]+[^ \\t\\r\\n]+$") then
+      capture("^(?<value>[0-9a-fA-F]{64})[ \\t]+(?<key>[^ \\t\\r\\n]+)$")
+    else
+      error("Invalid SHA256 checksum record: " + .)
+    end
   )
 | from_entries

@@ -100,6 +100,12 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
     if patch != None:
         # Use run_patcher for fix mode
         args_list = list(args) + ["--fix"] + format_args + [s.short_path for s in srcs]
+
+        # rules_js copies the streams separately; sharing one destination would
+        # let empty stdout overwrite stderr diagnostics. Strict mode leaves
+        # streams uncaptured so launcher failures reach the action log.
+        fix_stdout = ctx.actions.declare_file(stderr.basename + ".stdout", sibling = stderr) if stderr and exit_code else None
+        fix_stderr = ctx.actions.declare_file(stderr.basename + ".stderr", sibling = stderr) if stderr and exit_code else None
         run_patcher(
             ctx,
             executable,
@@ -109,12 +115,22 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
             patch_out = patch,
             tools = [executable._stylelint],
             patch_cfg_env = {"BAZEL_BINDIR": ctx.bin_dir.path},
-            stdout = stderr,
-            stderr = stderr,
+            stdout = fix_stdout,
+            stderr = fix_stderr,
             exit_code = exit_code,
             mnemonic = _MNEMONIC,
             progress_message = "Linting %{label} with Stylelint",
         )
+        if stderr:
+            ctx.actions.run_shell(
+                inputs = [fix_stdout, fix_stderr] if exit_code else [patch],
+                outputs = [stderr],
+                # Strict mode already fails on a nonzero fixer exit. Successful
+                # formatter summaries are diagnostics, not lint violations.
+                command = 'cat "$1" "$2" > "$3"' if exit_code else 'touch "$1"',
+                arguments = [fix_stdout.path, fix_stderr.path, stderr.path] if exit_code else [stderr.path],
+                mnemonic = "StylelintFixReport",
+            )
     else:
         # Use run_shell for lint mode
         outputs = [stderr]
@@ -171,18 +187,26 @@ def _stylelint_aspect_impl(target, ctx):
         args = color_options + ctx.attr._args,
         target = target,
     )
+    patch_exit_code = None
+    patch_output = None
     if ctx.attr._options[LintOptionsInfo].fix:
-        _exit_code = ctx.actions.declare_file(OUTFILE_FORMAT.format(
+        patch_output = ctx.actions.declare_file(OUTFILE_FORMAT.format(
             label = target.label.name,
             mnemonic = _MNEMONIC,
-            suffix = "patch.exit_code",
+            suffix = "patch.out",
         ))
+        if outputs.human.exit_code:
+            patch_exit_code = ctx.actions.declare_file(OUTFILE_FORMAT.format(
+                label = target.label.name,
+                mnemonic = _MNEMONIC,
+                suffix = "patch.exit_code",
+            ))
         stylelint_action(
             ctx,
             ctx.executable,
             files_to_lint,
-            None,
-            _exit_code,
+            patch_output,
+            patch_exit_code,
             args = color_options + ctx.attr._args,
             patch = outputs.patch,
             target = target,
@@ -195,6 +219,16 @@ def _stylelint_aspect_impl(target, ctx):
 
     # We could probably use https://www.npmjs.com/package/stylelint-sarif-formatter instead.
     parse_to_sarif_action(ctx, _MNEMONIC, raw_machine_report, outputs.machine.out)
+
+    if patch_output:
+        # Strict mode propagates process failures directly and has no status files.
+        # Captured mode pairs each report with its own status for lint_test.
+        patch_reports = [patch_output] + ([patch_exit_code] if patch_exit_code else [])
+        info = OutputGroupInfo(
+            rules_lint_human = depset(patch_reports, transitive = [info.rules_lint_human]),
+            rules_lint_machine = info.rules_lint_machine,
+            rules_lint_patch = info.rules_lint_patch,
+        )
 
     return [info]
 

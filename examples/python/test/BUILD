@@ -1,8 +1,9 @@
 "Demonstrates how to enforce zero-lint-tolerance policy with tests"
 
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+
 # buildifier: disable=bzl-visibility
 load("@rules_lint//lint/private:machine_report_testing.bzl", "report_test")  # @unused: used in commented-out tests
-load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_python//python:defs.bzl", "py_library", "py_test")
 load(
     "//tools/lint:linters.bzl",
@@ -117,7 +118,8 @@ flake8_test(
 pylint_test(
     name = "pylint",
     srcs = ["//src:unused_import"],
-    expected_exit_code = 1,
+    # Pylint's convention (16) | warning (4) diagnostic bitmask; fatal 1 must fail.
+    expected_exit_code = 20,
 )
 
 pydoclint_test(
@@ -223,13 +225,15 @@ report_test(
 
 machine_ruff_report(
     name = "machine_ruff_pyi_report",
-    src = "//src:unused_import_pyi",
+    # src/ruff.toml ignores F401, so unused_import.pyi is intentionally clean.
+    # Use an actual F821 violation to require a nonempty stub SARIF report.
+    src = "//src:undefined_name_pyi_srcs",
 )
 
 report_test(
     name = "ruff_pyi_machine_output_test",
     expected_tool = "Ruff",
-    expected_uri = "src/unused_import.pyi",
+    expected_uri = "src/undefined_name.pyi",
     report = "machine_ruff_pyi_report",
 )
 

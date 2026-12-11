@@ -1,7 +1,10 @@
 # Run linters and formatters under Bazel
 
 > [!IMPORTANT]
-> These modules were previously published as `aspect_rules_lint`, `aspect_rules_lint_rust` and `aspect_rules_lint_scala`. To upgrade, drop the `aspect_` prefix in your `bazel_dep`, `load()` statements and flags.
+> Previously published as `aspect_rules_lint`. Rename that dependency, loads and flags to `rules_lint`.
+> Rust and Scala integrations are now included in this one module; the separate
+> `rules_lint_rust` and `rules_lint_scala` releases are retired.
+> Follow the [Rust and Scala migration guide](docs/linting.md#rust-and-scala) for new loads and optional ruleset configuration.
 >
 > With the Aspect CLI, also set `ctx.tasks["lint"].args.rules_lint_fix_flag = "@rules_lint//lint:fix"` in `.aspect/config.axl` (requires [v2026.45.6](https://github.com/aspect-build/aspect-cli/releases/tag/v2026.45.6) or later) so `aspect lint --fix` finds the renamed flag.
 
