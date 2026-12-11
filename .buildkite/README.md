@@ -22,7 +22,8 @@ The pipeline discovers top-level example `MODULE.bazel` files,
   explicitly; query failures and test failures fail the job. Lint violations
   remain captured (`fail_on_violation=false`) so intentionally bad fixtures can
   assert their expected reports and exit codes. Existing Bats exclusions do not
-  exclude Bazel tests.
+  exclude Bazel tests. Failed tests also print their JUnit assertion messages,
+  including expected/actual linter exit codes.
 - **Ruleset tests**: root Bazel tests on 7.x, 8.x, and 9.x, plus `format/test`.
   Non-test targets are built too; release-only targets are tagged `manual`
   to avoid building binaries for other platforms.

@@ -146,6 +146,16 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(pipeline.run(self.root, "examples/test-only", ["test"]), 0)
         self.assertEqual([args for args, _ in self.calls()], [["query", "tests(//...)"]])
 
+    def test_failed_test_xml_exposes_assertion_message(self):
+        self.write(self.root / "bazel-testlogs/test/lint/test.xml",
+                   '<testsuite><testcase><failure message="exit 2, expected 255"/></testcase></testsuite>')
+        self.write(self.root / "bazel-testlogs/test/bad/test.xml", "invalid XML")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            pipeline.report_test_failures(self.root)
+        self.assertIn("exit 2, expected 255", output.getvalue())
+        self.assertIn("Could not read", output.getvalue())
+
     def test_root_tests_use_bazel_and_the_requested_version(self):
         self.write(self.root / "fixture", "original")
         self.write(self.root / "tools/release/test_optional_rulesets.sh",

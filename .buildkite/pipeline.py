@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 
 # FIXME: These Bats suites already failed before the migration from GHA.
@@ -77,6 +78,19 @@ def pipeline(root):
             job["agents"] = {"queue": "linux-medium"}
         group["steps"].append(job)
     return {"steps": [examples, ruleset]}
+
+
+def report_test_failures(folder):
+    # lint_test records expected/actual exit codes in JUnit, not its stdout.
+    for report in sorted((folder / "bazel-testlogs").rglob("test.xml")):
+        try:
+            root = ET.parse(report).getroot()
+        except (ET.ParseError, OSError) as error:
+            print(f"Could not read {report}: {error}", flush=True)
+            continue
+        for failure in root.iter():
+            if failure.tag in ("failure", "error"):
+                print(f"--- {report.relative_to(folder)}: {failure.get('message', failure.text or '')}", flush=True)
 
 
 def run(root, folder, checks):
@@ -179,6 +193,8 @@ def run(root, folder, checks):
                 restore_fixtures()
                 result = subprocess.run(command, cwd=checkout / folder, env=env)
                 failed |= result.returncode != 0
+                if result.returncode and command[:2] == ["bazel", "test"]:
+                    report_test_failures(checkout / folder)
         return int(failed)
 
 
