@@ -50,6 +50,10 @@ checkout to exercise both modes, real dependency hits, invalidation and failures
 Cache contents from upstream analyzers can be nondeterministic, limiting Bazel's
 early cutoff; the cache is not a diagnostic-suppression mechanism.
 
+Human output combines linter stdout and stderr, so configured stdout formats
+are not a guaranteed standalone JSON channel. Machine consumers should use the
+separately declared, normalized SARIF in `rules_lint_machine`.
+
 The `test/analyzerfacts` fixture checks a format error through `relay.Relay`,
 whose name does not identify it as a printf wrapper. The expected diagnostic
 matches native golangci-lint 2.12.2, including its line and column. A deliberate
