@@ -1,3 +1,5 @@
+load("@jq.bzl//jq:jq.bzl", "jq_test")
+
 # buildifier: disable=bzl-visibility
 load("@rules_lint//lint/private:machine_report_testing.bzl", "report_test")
 load("//test:machine_output.bzl", "machine_eslint_report", "machine_oxlint_report", "machine_stylelint_report")
@@ -53,4 +55,42 @@ report_test(
     expected_tool = "Stylelint",
     expected_uri = "src/hello.css",
     report = "machine_stylelint_report",
+)
+
+# Plain report mode must lint a genuinely generated CSS file through the normal
+# rules_js launcher, including its bin-directory cwd.
+stylelint_test(
+    name = "stylelint_generated_violation",
+    srcs = ["//src:generated_css"],
+    expected_exit_code = 2,
+)
+
+machine_stylelint_report(
+    name = "machine_stylelint_generated_report",
+    src = "//src:generated_css",
+)
+
+report_test(
+    name = "stylelint_generated_machine_output_test",
+    expected_tool = "Stylelint",
+    expected_uri = "src/generated-stylelint.css",
+    report = ":machine_stylelint_generated_report",
+)
+
+jq_test(
+    name = "stylelint_generated_diagnostic_test",
+    file1 = ":machine_stylelint_generated_report",
+    file2 = ":machine_stylelint_generated_report",
+    filter1 = """[.runs[].results[] | {
+        message: .message.text,
+        level: .level,
+        uri: .locations[0].physicalLocation.artifactLocation.uri,
+        line: .locations[0].physicalLocation.region.startLine
+    }]""",
+    filter2 = """[{
+        "message": "Unexpected empty block (block-no-empty)",
+        "level": "error",
+        "uri": "src/generated-stylelint.css",
+        "line": 1
+    }]""",
 )

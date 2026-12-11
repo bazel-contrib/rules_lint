@@ -19,6 +19,22 @@ filegroup(
     tags = ["lint-with-stylelint"],
 )
 
+# A real bin-tree output, not a source file copied into the bin tree.
+genrule(
+    name = "generate_stylelint_css",
+    outs = ["generated-stylelint.css"],
+    cmd = "printf '.generated {}\\n' > $@",
+)
+
+filegroup(
+    name = "generated_css",
+    srcs = [":generate_stylelint_css"],
+    tags = [
+        "lint-genfiles",
+        "lint-with-stylelint",
+    ],
+)
+
 filegroup(
     name = "clean_css",
     srcs = ["clean.css"],
