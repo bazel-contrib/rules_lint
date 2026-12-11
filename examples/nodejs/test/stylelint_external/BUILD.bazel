@@ -1,0 +1,9 @@
+filegroup(
+    name = "css",
+    srcs = ["external.css"],
+    tags = [
+        "lint-genfiles",
+        "lint-with-stylelint",
+    ],
+    visibility = ["//visibility:public"],
+)

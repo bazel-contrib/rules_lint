@@ -13,6 +13,14 @@ local_path_override(
     path = "../..",
 )
 
+# A checked-in external source exercises canonical repository paths.
+local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "local_repository")
+
+local_repository(
+    name = "stylelint_external_fixture",
+    path = "test/stylelint_external",
+)
+
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
 npm.npm_translate_lock(
     name = "npm",

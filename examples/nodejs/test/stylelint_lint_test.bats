@@ -55,3 +55,13 @@ bats_load_library "bats-assert"
     assert_success
     assert_output ""
 }
+
+@test "Stylelint external source remains lintable in fix mode" {
+    run bazel test \
+        --config=ci \
+        --test_output=errors \
+        --@rules_lint//lint:fix \
+        --@rules_lint//lint:fail_on_violation=false \
+        //test:stylelint_external_violation
+    assert_success
+}
