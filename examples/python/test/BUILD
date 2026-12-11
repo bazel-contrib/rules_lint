@@ -118,7 +118,8 @@ flake8_test(
 pylint_test(
     name = "pylint",
     srcs = ["//src:unused_import"],
-    expected_exit_code = 1,
+    # Pylint's convention (16) | warning (4) diagnostic bitmask; fatal 1 must fail.
+    expected_exit_code = 20,
 )
 
 pydoclint_test(

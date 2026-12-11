@@ -8,7 +8,10 @@ package(default_visibility = ["//visibility:public"])
 qmllint_test(
     name = "qmllint",
     srcs = ["//src:qml"],
-    expected_exit_code = 255,
+    # Qt 6.12 reports this nonfatal unused-import warning with exit code 0.
+    # Keep the SARIF assertions below to require the diagnostic and source URI.
+    # https://doc.qt.io/qt-6/qtqml-tooling-qmllint.html
+    expected_exit_code = 0,
 )
 
 machine_qmllint_report(
