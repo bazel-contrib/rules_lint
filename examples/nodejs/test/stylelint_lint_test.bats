@@ -13,11 +13,11 @@ bats_load_library "bats-assert"
     run cat bazel-bin/src/css.AspectRulesLintStylelint.out.exit_code
     assert_output "2"
     run cat bazel-bin/src/css.AspectRulesLintStylelint.out
-    assert_output --partial "Unexpected empty block"
+    assert_output --partial "Empty block"
     run cat bazel-bin/src/css.AspectRulesLintStylelint.patch.exit_code
     assert_output "2"
     run cat bazel-bin/src/css.AspectRulesLintStylelint.patch.out
-    assert_output --partial "Unexpected empty block"
+    assert_output --partial "Empty block"
     run cat bazel-bin/src/css.AspectRulesLintStylelint.patch
     assert_output --partial -- "-  color: pink;"
 }
@@ -30,5 +30,5 @@ bats_load_library "bats-assert"
         --@rules_lint//lint:fail_on_violation \
         //src:css
     assert_failure
-    assert_output --partial "Unexpected empty block"
+    assert_output --partial "Empty block"
 }

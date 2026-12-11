@@ -88,7 +88,7 @@ jq_test(
         line: .locations[0].physicalLocation.region.startLine
     }]""",
     filter2 = """[{
-        "message": "Unexpected empty block (block-no-empty)",
+        "message": "Empty block (block-no-empty)",
         "level": "error",
         "uri": "src/generated-stylelint.css",
         "line": 1
