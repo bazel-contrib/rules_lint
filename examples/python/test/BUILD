@@ -223,13 +223,15 @@ report_test(
 
 machine_ruff_report(
     name = "machine_ruff_pyi_report",
-    src = "//src:unused_import_pyi",
+    # src/ruff.toml ignores F401, so unused_import.pyi is intentionally clean.
+    # Use an actual F821 violation to require a nonempty stub SARIF report.
+    src = "//src:undefined_name_pyi_srcs",
 )
 
 report_test(
     name = "ruff_pyi_machine_output_test",
     expected_tool = "Ruff",
-    expected_uri = "src/unused_import.pyi",
+    expected_uri = "src/undefined_name.pyi",
     report = "machine_ruff_pyi_report",
 )
 
