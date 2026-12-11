@@ -25,6 +25,7 @@ driver (`//lint/private/gopackagesdriver_static`), which only reads those files.
 Requires rules_go >= 0.61.0 (for cgo test inputs).
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@io_bazel_rules_go//go/private:providers.bzl", "GoArchive", "GoStdLib")
 load("@io_bazel_rules_go//go/tools/gopackagesdriver:aspect.bzl", "GoPkgInfo", "go_pkg_info_aspect")
 load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OUTFILE_FORMAT", "SARIF_PARSER_TOOLCHAIN", "output_files", "should_visit")
@@ -109,11 +110,11 @@ def _action_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs, fact_cache):
         # One CPU thread stops this in practice, but it is not a full guarantee.
         # Each action lints only one package, so the speed cost is small.
         "GOMAXPROCS": "1",
-        # Send every golangci-lint cache read and write to the fact cache helper.
-        # It reads from the dependency caches and writes to this package's cache.
-        # The paths are relative to the execroot, where the action runs.
-        "GOLANGCI_LINT_CACHEPROG": fact_cache.tool.path + " -import-file=" + fact_cache.dep_cache_list.path + " -dir=" + fact_cache.own_cache.path,
     }
+
+    # Paths are execroot-relative; debug stats go to stderr, never the protocol.
+    if fact_cache:
+        action_env["GOLANGCI_LINT_CACHEPROG"] = fact_cache.tool.path + " -import-file=" + fact_cache.dep_cache_list.path + " -dir=" + fact_cache.own_cache.path + (" -stats" if getattr(fact_cache, "stats", False) else "")
 
     # Tell the driver where the compiled stdlib is.
     # The driver adds "<goos>_<goarch>/<importpath>.a" to this path, for example
@@ -187,7 +188,7 @@ def _lint_shell_command(goroot, stdout, sarif, exit_code, fact_cache):
 
     # Create this package's fact cache. Bazel needs the declared directory even
     # if golangci-lint stops before it starts the fact cache helper.
-    setup_fact_cache = 'mkdir -p "' + fact_cache.own_cache.path + '"; '
+    setup_fact_cache = ('mkdir -p "' + fact_cache.own_cache.path + '"; ') if fact_cache else ""
 
     # Use an absolute SARIF path. With a relative path, golangci-lint writes
     # outside the sandbox and fails. We copy the file to the Bazel output after.
@@ -195,7 +196,7 @@ def _lint_shell_command(goroot, stdout, sarif, exit_code, fact_cache):
     # it gets the package from GOPACKAGESDRIVER_ROOTS.
     set_sarif_path = 'gl_sarif="$PWD/rules_lint_golangci.sarif"; '
     run_golangci_lint = '"$bin" "$@" --output.sarif.path "$gl_sarif" ./... >' + stdout.path + " 2>&1"
-    copy_sarif = 'cp "$gl_sarif" ' + sarif.path
+    copy_sarif = 'cp "$gl_sarif" ' + sarif.path + " || { cat " + stdout.path + " >&2; exit 1; }"
 
     # $1 is the golangci-lint binary. After `shift`, "$@" is its arguments.
     # We do not use str.format, because its {} would clash with shell $@ and $?.
@@ -241,7 +242,7 @@ def _check_exit_code_action(ctx, unchecked_stdout, unchecked_sarif, unchecked_ex
         progress_message = "Checking golangci-lint exit code for %{label}",
     )
 
-def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config, stdout, sarif, exit_code = None, options = [], mnemonic = _MNEMONIC, *, fact_cache):
+def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config, stdout, sarif, exit_code = None, options = [], mnemonic = _MNEMONIC, *, fact_cache = None):
     """Run golangci-lint on one Go package.
 
     Args:
@@ -258,7 +259,7 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
             findings (through _check_exit_code_action)
         options: extra golangci-lint flags
         mnemonic: action name; use a different one for each differently configured aspect.
-        fact_cache: struct(tool, dep_cache_list, dep_caches, own_cache).
+        fact_cache: optional struct(tool, dep_cache_list, dep_caches, own_cache).
             golangci-lint reads its cache from the dependency caches (dep_caches,
             listed one per line in dep_cache_list) and writes to own_cache.
 
@@ -296,21 +297,21 @@ def golangci_lint_action(ctx, executable, driver, pkg_info, sdk, stdlib, config,
     ctx.actions.run_shell(
         # The dependency caches and their list, so the helper can read them.
         inputs = depset(
-            direct = [fact_cache.dep_cache_list],
+            direct = [fact_cache.dep_cache_list] if fact_cache else [],
             transitive = [
                 _lint_inputs(pkg_info, sdk, driver, config, pkg_metadata_dir, stdlib_archive_dirs),
-                fact_cache.dep_caches,
+                fact_cache.dep_caches if fact_cache else depset(),
             ],
         ),
         # This package's cache is an output, so Bazel keeps it.
-        outputs = [run_stdout, run_sarif, run_exit_code, fact_cache.own_cache],
+        outputs = [run_stdout, run_sarif, run_exit_code] + ([fact_cache.own_cache] if fact_cache else []),
         # GOROOT is the directory of the SDK root file.
         command = _lint_shell_command(sdk.root_file.dirname, run_stdout, run_sarif, run_exit_code, fact_cache),
         arguments = [binary_args, golangci_args],
         env = _action_env(ctx, driver, pkg_metadata_dir, stdlib_archive_dirs, fact_cache),
         mnemonic = mnemonic,
         progress_message = "Linting %{label} with golangci-lint",
-        tools = [executable, driver, fact_cache.tool],
+        tools = [executable, driver] + ([fact_cache.tool] if fact_cache else []),
         toolchain = _DRIVER_TOOLCHAIN,
     )
 
@@ -387,19 +388,31 @@ def _golangci_lint_aspect_impl(target, ctx):
     # depend on it need its facts.
     lint_this_target = should_visit(ctx.rule, ctx.attr._rule_kinds)
 
-    dep_fact_caches = _dep_fact_caches(ctx)
+    cache_enabled = ctx.attr._fact_cache[BuildSettingInfo].value
+    if not cache_enabled and not lint_this_target:
+        return []
 
-    # go_pkg_info_aspect gives every target GoPkgInfo, but only a target with a
-    # GoArchive is a compiled package. A source-only target (go_source, used
-    # through `embed`) has no package for golangci-lint to load. Pass its
-    # dependencies' caches up, without running golangci-lint on it.
+    dep_fact_caches = _dep_fact_caches(ctx) if cache_enabled else depset()
+
+    # Source-only go_source targets have no compiled package to lint. Their
+    # sources remain covered by the embedding library in both modes.
     if GoArchive not in target:
-        return [GolangciFactsInfo(caches = dep_fact_caches)]
+        return [GolangciFactsInfo(caches = dep_fact_caches)] if cache_enabled else []
 
-    dep_fact_cache_list = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = ctx.attr._mnemonic, suffix = "facts.imports"))
-    _write_fact_cache_list(ctx, dep_fact_cache_list, dep_fact_caches)
-    own_fact_cache = ctx.actions.declare_directory(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = ctx.attr._mnemonic, suffix = "facts.d"))
-    facts_info = GolangciFactsInfo(caches = depset(direct = [own_fact_cache], transitive = [dep_fact_caches]))
+    fact_cache = None
+    facts_info = None
+    if cache_enabled:
+        dep_fact_cache_list = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = ctx.attr._mnemonic, suffix = "facts.imports"))
+        _write_fact_cache_list(ctx, dep_fact_cache_list, dep_fact_caches)
+        own_fact_cache = ctx.actions.declare_directory(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = ctx.attr._mnemonic, suffix = "facts.d"))
+        facts_info = GolangciFactsInfo(caches = depset(direct = [own_fact_cache], transitive = [dep_fact_caches]))
+        fact_cache = struct(
+            tool = ctx.executable._cacheprog,
+            dep_cache_list = dep_fact_cache_list,
+            dep_caches = dep_fact_caches,
+            own_cache = own_fact_cache,
+            stats = ctx.attr._options[LintOptionsInfo].debug,
+        )
 
     pkg_info = target[GoPkgInfo]
     go_sdk = ctx.toolchains[_GO_TOOLCHAIN].sdk
@@ -431,12 +444,7 @@ def _golangci_lint_aspect_impl(target, ctx):
         report_files.human.exit_code,
         extra_flags,
         mnemonic = ctx.attr._mnemonic,
-        fact_cache = struct(
-            tool = ctx.executable._cacheprog,
-            dep_cache_list = dep_fact_cache_list,
-            dep_caches = dep_fact_caches,
-            own_cache = own_fact_cache,
-        ),
+        fact_cache = fact_cache,
     )
 
     _normalize_sarif_action(ctx, raw_sarif, report_files.machine.out)
@@ -449,7 +457,7 @@ def _golangci_lint_aspect_impl(target, ctx):
     # Bazel runs its golangci-lint action only when a dependent needs its cache.
     if not lint_this_target:
         return [facts_info]
-    return [lint_info, facts_info]
+    return [lint_info, facts_info] if cache_enabled else [lint_info]
 
 def lint_golangci_lint_aspect(binary, config, rule_kinds = ["go_library", "go_binary", "go_test"], mnemonic = _MNEMONIC):
     """A factory function to create a golangci-lint linter aspect.
@@ -480,6 +488,7 @@ def lint_golangci_lint_aspect(binary, config, rule_kinds = ["go_library", "go_bi
                 executable = True,
                 cfg = "exec",
             ),
+            "_fact_cache": attr.label(default = Label("//lint:golangci_lint_fact_cache")),
             "_cacheprog": attr.label(
                 default = Label("//lint/private/golangci_cacheprog"),
                 executable = True,

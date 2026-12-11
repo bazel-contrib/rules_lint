@@ -75,13 +75,15 @@ type meta struct {
 }
 
 type factCache struct {
-	dir     string   // this package's cache (read/write)
-	imports []string // dependency caches (read-only)
+	dir                         string   // this package's cache (read/write)
+	imports                     []string // dependency caches (read-only)
+	lookups, importedHits, puts int
 }
 
 func main() {
 	dir := flag.String("dir", "", "this package's cache (read/write); required")
 	importFile := flag.String("import-file", "", "file with one dependency cache (read-only) per line")
+	stats := flag.Bool("stats", false, "log cache lookups, imported hits and writes to stderr on exit")
 	flag.Parse()
 
 	log.SetPrefix("golangci_cacheprog: ")
@@ -129,7 +131,11 @@ func main() {
 
 	known := []Cmd{CmdGet, CmdPut, CmdClose}
 
-	if err := s.serve(os.Stdin, os.Stdout, known); err != nil {
+	err = s.serve(os.Stdin, os.Stdout, known)
+	if *stats {
+		log.Printf("imported_hits=%d lookups=%d puts=%d", s.importedHits, s.lookups, s.puts)
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }
@@ -196,6 +202,7 @@ func (s *factCache) serve(r io.Reader, w io.Writer, known []Cmd) error {
 }
 
 func (s *factCache) get(req *Request) *Response {
+	s.lookups++
 	// Look in this package's cache first, then in the dependency caches.
 	dirs := append([]string{s.dir}, s.imports...)
 
@@ -218,8 +225,12 @@ func (s *factCache) get(req *Request) *Response {
 		}
 
 		blob := filepath.Join(d, "o-"+m.OutputID)
-		if _, err := os.Stat(blob); err != nil {
+		info, err := os.Stat(blob)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != m.Size {
 			continue
+		}
+		if d != s.dir {
+			s.importedHits++
 		}
 
 		return &Response{ID: req.ID, OutputID: outID, Size: m.Size, DiskPath: blob}
@@ -248,6 +259,7 @@ func (s *factCache) put(req *Request, body []byte) *Response {
 		return &Response{ID: req.ID, Err: err.Error()}
 	}
 
+	s.puts++
 	return &Response{ID: req.ID, DiskPath: blob}
 }
 
