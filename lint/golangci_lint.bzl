@@ -195,7 +195,9 @@ def _lint_shell_command(goroot, stdout, sarif, exit_code, fact_cache):
     # The "./..." pattern is required by the CLI, but the driver ignores it:
     # it gets the package from GOPACKAGESDRIVER_ROOTS.
     set_sarif_path = 'gl_sarif="$PWD/rules_lint_golangci.sarif"; '
-    run_golangci_lint = '"$bin" "$@" --output.sarif.path "$gl_sarif" ./... >' + stdout.path + " 2>&1"
+
+    # Report destinations are owned by the action, overriding config/caller paths.
+    run_golangci_lint = '"$bin" "$@" --output.text.path stdout --output.sarif.path "$gl_sarif" ./... >' + stdout.path + " 2>&1"
     copy_sarif = 'cp "$gl_sarif" ' + sarif.path + " || { cat " + stdout.path + " >&2; exit 1; }"
 
     # $1 is the golangci-lint binary. After `shift`, "$@" is its arguments.

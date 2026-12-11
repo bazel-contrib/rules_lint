@@ -50,6 +50,7 @@ def diagnostics():
 
 
 try:
+    run(["bazel", "run", "@rules_lint//lint:golangci_lint_bin", "--", "version"])
     # Resolve the real directory once; later builds use the same output configuration.
     bin_dir = pathlib.Path(subprocess.check_output(["bazel", "info", "bazel-bin"], text=True).strip())
     for enabled in (True, False):
@@ -65,9 +66,12 @@ try:
             assert any(int(hits) > 0 for hits, _, _ in stats), "no dependency cache hit"
             caches = list((bin_dir / "test/analyzerfacts").rglob("*.facts.d"))
             assert caches and any(list(p.glob("a-*.json")) for p in caches), "cache not populated"
+        # The action must retain its human report even if config selects another path.
+        config.write_text(originals[config].decode() + "\noutput:\n  formats:\n    text:\n      path: discarded-by-action.txt\n")
         failure = build(consumer, enabled, strict=True, success=False)
         assert 'format %d has arg "not-an-integer" of wrong type string' in failure
         assert "Checking golangci-lint exit code" in failure
+        config.write_bytes(originals[config])
         run(["bazel", "test", flag + str(enabled).lower(), "--test_output=errors", "//test:golangci_lint_embedded_go_source"])
 
         # no-lint suppresses only the dependency's own diagnostics, never facts.
