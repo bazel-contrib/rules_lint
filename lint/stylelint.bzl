@@ -102,9 +102,10 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
         args_list = list(args) + ["--fix"] + format_args + [s.short_path for s in srcs]
 
         # rules_js copies the streams separately; sharing one destination would
-        # let empty stdout overwrite stderr diagnostics.
-        fix_stdout = ctx.actions.declare_file(stderr.basename + ".stdout", sibling = stderr) if stderr else None
-        fix_stderr = ctx.actions.declare_file(stderr.basename + ".stderr", sibling = stderr) if stderr else None
+        # let empty stdout overwrite stderr diagnostics. Strict mode leaves
+        # streams uncaptured so launcher failures reach the action log.
+        fix_stdout = ctx.actions.declare_file(stderr.basename + ".stdout", sibling = stderr) if stderr and exit_code else None
+        fix_stderr = ctx.actions.declare_file(stderr.basename + ".stderr", sibling = stderr) if stderr and exit_code else None
         run_patcher(
             ctx,
             executable,
@@ -122,12 +123,12 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
         )
         if stderr:
             ctx.actions.run_shell(
-                inputs = [fix_stdout, fix_stderr],
+                inputs = [fix_stdout, fix_stderr] if exit_code else [patch],
                 outputs = [stderr],
                 # Strict mode already fails on a nonzero fixer exit. Successful
                 # formatter summaries are diagnostics, not lint violations.
-                command = 'cat "$1" "$2" > "$3"' if exit_code else 'touch "$3"',
-                arguments = [fix_stdout.path, fix_stderr.path, stderr.path],
+                command = 'cat "$1" "$2" > "$3"' if exit_code else 'touch "$1"',
+                arguments = [fix_stdout.path, fix_stderr.path, stderr.path] if exit_code else [stderr.path],
                 mnemonic = "StylelintFixReport",
             )
     else:
