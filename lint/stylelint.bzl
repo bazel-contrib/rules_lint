@@ -172,7 +172,13 @@ def _stylelint_aspect_impl(target, ctx):
         target = target,
     )
     patch_exit_code = None
+    patch_output = None
     if ctx.attr._options[LintOptionsInfo].fix:
+        patch_output = ctx.actions.declare_file(OUTFILE_FORMAT.format(
+            label = target.label.name,
+            mnemonic = _MNEMONIC,
+            suffix = "patch.out",
+        ))
         patch_exit_code = ctx.actions.declare_file(OUTFILE_FORMAT.format(
             label = target.label.name,
             mnemonic = _MNEMONIC,
@@ -182,7 +188,7 @@ def _stylelint_aspect_impl(target, ctx):
             ctx,
             ctx.executable,
             files_to_lint,
-            None,
+            patch_output,
             patch_exit_code,
             args = color_options + ctx.attr._args,
             patch = outputs.patch,
@@ -199,9 +205,9 @@ def _stylelint_aspect_impl(target, ctx):
 
     if patch_exit_code:
         # The fixer runs separately to preserve the report of fixed violations.
-        # Expose its exit code with human outputs, as other fixing linters do.
+        # Pair its diagnostics and status so lint_test can assert each execution.
         info = OutputGroupInfo(
-            rules_lint_human = depset([patch_exit_code], transitive = [info.rules_lint_human]),
+            rules_lint_human = depset([patch_output, patch_exit_code], transitive = [info.rules_lint_human]),
             rules_lint_machine = info.rules_lint_machine,
             rules_lint_patch = info.rules_lint_patch,
         )
