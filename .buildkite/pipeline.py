@@ -167,6 +167,9 @@ def run(root, folder, checks):
                 ["bazel", "test", "--test_output=errors", "--@rules_lint//lint:fail_on_violation=false", "//..."],
             ],
         }
+        if folder == "examples/nodejs":
+            # The CI config serializes Oxlint's large JS-plugin arena reservations.
+            commands["test"][0].insert(2, "--config=ci")
         failed = False
         for check in checks:
             env.pop("USE_BAZEL_VERSION", None)
