@@ -115,9 +115,13 @@ class PipelineTest(unittest.TestCase):
                    executable=True)
         self.assertEqual(pipeline.run(self.root, "examples/nodejs", ["test", "format", "lint", "integration"]), 1)
         calls = self.calls()
-        self.assertEqual(len(calls), 9)  # Includes checks after the seeded failure.
+        self.assertEqual(len(calls), 10)  # Includes checks after the seeded failure.
         self.assertEqual(calls[1][0][0], "test")
         self.assertIn("--config=ci", calls[1][0])
+        self.assertIn("--build_tests_only", calls[1][0])
+        self.assertEqual(calls[2][0][-1], "//test:stylelint_no_violations")
+        self.assertIn("--@rules_lint//lint:fix", calls[2][0])
+        self.assertIn("--@rules_lint//lint:fail_on_violation", calls[2][0])
         self.assertTrue(all(version == "8.x" for _, version in calls))
         self.assertEqual((folder / "fixture").read_text(), "original")
 
@@ -134,6 +138,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([args[0] for args, _ in calls], ["query", "query", "test"])
         self.assertIn("--@rules_lint//lint:fail_on_violation=false", calls[-1][0])
         self.assertNotIn("--config=ci", calls[-1][0])
+        self.assertIn("--build_tests_only", calls[-1][0])
 
     def test_example_without_tests_skips_only_after_successful_empty_query(self):
         folder = self.root / "examples/test-only"

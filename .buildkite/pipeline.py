@@ -164,12 +164,17 @@ def run(root, folder, checks):
             ] if is_root_test else [
                 # Fixtures intentionally violate lint rules; assert their captured
                 # exit codes/reports instead of failing the aspect during analysis.
-                ["bazel", "test", "--test_output=errors", "--@rules_lint//lint:fail_on_violation=false", "//..."],
+                ["bazel", "test", "--build_tests_only", "--test_output=errors", "--@rules_lint//lint:fail_on_violation=false", "//..."],
             ],
         }
         if folder == "examples/nodejs":
             # The CI config serializes Oxlint's large JS-plugin arena reservations.
             commands["test"][0].insert(2, "--config=ci")
+            commands["test"].append([
+                "bazel", "test", "--config=ci", "--test_output=errors",
+                "--@rules_lint//lint:fix", "--@rules_lint//lint:fail_on_violation",
+                "//test:stylelint_no_violations",
+            ])
         failed = False
         for check in checks:
             env.pop("USE_BAZEL_VERSION", None)

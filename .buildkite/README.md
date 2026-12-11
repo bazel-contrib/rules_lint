@@ -18,7 +18,10 @@ The pipeline discovers top-level example `MODULE.bazel` files,
 - **Examples**: one job per example, exercising both Bazel and Aspect CLI
   format/lint entry points, Bazel tests, plus Bats where enabled. Each module
   queries `tests(//...)` and runs `bazel test //...` when targets exist, including
-  machine-report SARIF tool-name/URI assertions. Successful empty queries skip
+  machine-report SARIF tool-name/URI assertions. Example tests use
+  `--build_tests_only`: lint fixtures can carry Clang-only compile flags that
+  the host GCC cannot compile; every selected test and its dependencies still
+  build. Root tests continue to build non-test targets too. Successful empty queries skip
   explicitly; query failures and test failures fail the job. Lint violations
   remain captured (`fail_on_violation=false`) so intentionally bad fixtures can
   assert their expected reports and exit codes. Existing Bats exclusions do not
