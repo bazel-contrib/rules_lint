@@ -124,7 +124,9 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
             ctx.actions.run_shell(
                 inputs = [fix_stdout, fix_stderr],
                 outputs = [stderr],
-                command = 'cat "$1" "$2" > "$3"',
+                # Strict mode already fails on a nonzero fixer exit. Successful
+                # formatter summaries are diagnostics, not lint violations.
+                command = 'cat "$1" "$2" > "$3"' if exit_code else 'touch "$3"',
                 arguments = [fix_stdout.path, fix_stderr.path, stderr.path],
                 mnemonic = "StylelintFixReport",
             )
