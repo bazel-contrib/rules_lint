@@ -1,8 +1,9 @@
 "Demonstrates how to enforce zero-lint-tolerance policy with tests"
 
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
 # buildifier: disable=bzl-visibility
 load("@rules_lint//lint/private:machine_report_testing.bzl", "report_test")  # @unused: used in commented-out tests
-load("@rules_cc//cc:defs.bzl", "cc_binary")
 load(
     "//tools/lint:linters.bzl",
     "clang_tidy_test",
@@ -35,7 +36,7 @@ clang_tidy_test(
 cppcheck_test(
     name = "cppcheck",
     srcs = ["//src:hello_cc"],
-    expected_exit_code = 1,
+    expected_exit_code = 31,  # The aspect sets --error-exitcode=31 for lint findings.
 )
 
 machine_clang_tidy_report(

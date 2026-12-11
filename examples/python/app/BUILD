@@ -15,4 +15,6 @@ py_binary(
 py_test(
     name = "app_test",
     srcs = ["app_test.py"],
+    # Deliberately failing demo; run explicitly rather than through CI wildcards.
+    tags = ["manual"],
 )
