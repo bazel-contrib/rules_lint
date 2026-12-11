@@ -1,0 +1,8 @@
+[
+  {
+    "message": "Empty block (block-no-empty)",
+    "level": "error",
+    "uri": "src/generated-stylelint.css",
+    "line": 1
+  }
+]

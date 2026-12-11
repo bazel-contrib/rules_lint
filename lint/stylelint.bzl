@@ -38,6 +38,7 @@ Finally, register the aspect with your linting workflow, such as in `.aspect/cli
 """
 
 load("@aspect_rules_js//js:libs.bzl", "js_lib_helpers")
+load("@bazel_lib//lib:paths.bzl", "to_output_relative_path")
 load("//lint/private:js_linter_inputs.bzl", "COPY_FILE_TO_BIN_TOOLCHAINS", "copy_or_reuse_bin_inputs")
 load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER_TOOLCHAIN", "OUTFILE_FORMAT", "filter_srcs", "output_files", "parse_to_sarif_action", "patch_and_output_files", "should_visit")
 load("//lint/private:patcher_action.bzl", "patcher_attrs", "run_patcher")
@@ -89,6 +90,10 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
         patch: output file for patch (optional). If provided, uses run_patcher instead of run_shell.
         target: the aspect target, used to reuse bin-tree inputs already produced by the target
     """
+
+    # copy_to_bin puts source inputs at bin/<execpath>, including external
+    # repository names. Generated inputs already live in the output tree.
+    source_paths = [src.path if src.is_source else to_output_relative_path(src) for src in srcs]
     file_inputs = []
     format_args = []
     if type(format) == "string":
@@ -99,7 +104,7 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
 
     if patch != None:
         # Use run_patcher for fix mode
-        args_list = list(args) + ["--fix"] + format_args + [s.short_path for s in srcs]
+        args_list = list(args) + ["--fix"] + format_args + source_paths
 
         # rules_js copies the streams separately; sharing one destination would
         # let empty stdout overwrite stderr diagnostics. Strict mode leaves
@@ -111,7 +116,8 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
             executable,
             inputs = _gather_inputs(ctx, target, srcs, file_inputs),
             args = args_list,
-            files_to_diff = [s.path for s in srcs],
+            # The patcher adds BAZEL_BINDIR before copying and diffing files.
+            files_to_diff = source_paths,
             patch_out = patch,
             tools = [executable._stylelint],
             patch_cfg_env = {"BAZEL_BINDIR": ctx.bin_dir.path},
@@ -136,7 +142,9 @@ def stylelint_action(ctx, executable, srcs, stderr, exit_code = None, env = {}, 
         outputs = [stderr]
         action_args = ctx.actions.args()
         action_args.add_all(args)
-        action_args.add_all(srcs)
+
+        # rules_js runs from the bin tree; generated execpaths repeat that prefix.
+        action_args.add_all(source_paths)
 
         if exit_code:
             command = "{stylelint} $@ 2>{stderr}; echo $? >" + exit_code.path
