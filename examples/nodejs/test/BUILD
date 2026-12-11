@@ -80,17 +80,12 @@ report_test(
 jq_test(
     name = "stylelint_generated_diagnostic_test",
     file1 = ":machine_stylelint_generated_report",
-    file2 = ":machine_stylelint_generated_report",
+    file2 = "stylelint_generated.expected.json",
     filter1 = """[.runs[].results[] | {
         message: .message.text,
         level: .level,
         uri: .locations[0].physicalLocation.artifactLocation.uri,
         line: .locations[0].physicalLocation.region.startLine
     }]""",
-    filter2 = """[{
-        "message": "Empty block (block-no-empty)",
-        "level": "error",
-        "uri": "src/generated-stylelint.css",
-        "line": 1
-    }]""",
+    filter2 = ".",
 )
