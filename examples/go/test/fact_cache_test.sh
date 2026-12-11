@@ -54,12 +54,15 @@ try:
     bin_dir = pathlib.Path(subprocess.check_output(["bazel", "info", "bazel-bin"], text=True).strip())
     for enabled in (True, False):
         build(clean, enabled, strict=True)
-        log = build(consumer, enabled)
+        build(consumer, enabled)
         assert diagnostics() == expected, (enabled, diagnostics())
         if enabled:
             # A populated cache alone proves writes, not dependency reuse. Require
             # actual imported hits from the helper as well as declared artifacts.
-            assert any(int(n) > 0 for n in re.findall(r"imported_hits=(\d+)", log)), "no dependency cache hit"
+            human = bin_dir / "test/analyzerfacts/consumer/consumer.AspectRulesLintGolangciLintFacts.out"
+            stats = re.findall(r"imported_hits=(\d+) lookups=(\d+) puts=(\d+)", human.read_text())
+            print("consumer helper statistics:", stats, flush=True)
+            assert any(int(hits) > 0 for hits, _, _ in stats), "no dependency cache hit"
             caches = list((bin_dir / "test/analyzerfacts").rglob("*.facts.d"))
             assert caches and any(list(p.glob("a-*.json")) for p in caches), "cache not populated"
         failure = build(consumer, enabled, strict=True, success=False)
