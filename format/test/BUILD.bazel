@@ -122,3 +122,32 @@ test_attrs_test(
     name = "format_test_attrs_test",
     target_under_test = ":format_test_with_attrs_Shell_with_shfmt",
 )
+
+# A formatter that finds an unformatted file, printing coloured output with
+# characters XML must escape.
+write_file(
+    name = "mock_unformatted_sh",
+    out = "mock_unformatted.sh",
+    content = [
+        "#!/usr/bin/env bash",
+        "printf '\\033[31mnot formatted <&> \"quoted\" ]]> end\\033[0m\\n'",
+        "exit 3",
+    ],
+    is_executable = True,
+)
+
+sh_test(
+    name = "format_test_xml_test",
+    srcs = ["format_test_xml_test.sh"],
+    args = [
+        "$(rlocationpath //format/private:format)",
+        "$(rootpath custom_args_test.sh)",
+    ],
+    data = [
+        "custom_args_test.sh",
+        ":mock_shfmt.sh",
+        ":mock_unformatted.sh",
+        "//format/private:format",
+    ],
+    deps = ["@bazel_tools//tools/bash/runfiles"],
+)
