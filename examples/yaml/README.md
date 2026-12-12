@@ -7,6 +7,7 @@ This example demonstrates how to set up formatting and linting for YAML files us
 ### Formatters
 
 - **yamlfmt** - YAML formatter
+- **Prettier** - opt-in YAML formatter (`//tools/format:format_prettier`)
 
 ### Linters
 
@@ -16,10 +17,10 @@ This example demonstrates how to set up formatting and linting for YAML files us
 
 1. Configure MODULE.bazel with required dependencies
 2. Configure the Aspect CLI lint task in `.aspect/config.axl`
-3. Configure Python Dependencies (set up pip for yamllint)
+3. Configure Python Dependencies (set up pip for yamllint) and, for Prettier, npm dependencies
 4. Configure Formatters and Linters
 
-- See `tools/format/BUILD` for how to set up the formatter
+- See `tools/format/BUILD` for how to set up the yamlfmt and Prettier formatters
 - See `tools/lint/linters.bzl` for how to set up the linter aspect
 
 5. Perform formatting and linting using `aspect format` and `aspect lint`

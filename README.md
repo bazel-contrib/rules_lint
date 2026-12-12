@@ -170,7 +170,7 @@ Linters which are not language-specific:
 | TSX                | [Prettier]                | [ESLint] or [Oxlint]                                    |
 | TypeScript         | [Prettier]                | [ESLint] or [Oxlint]                                    |
 | Vue                | [Prettier]                |                                                         |
-| YAML               | [yamlfmt]                 | [yamllint]                                              |
+| YAML               | [yamlfmt] or [Prettier]   | [yamllint]                                              |
 | XML                | [prettier/plugin-xml]     |                                                         |
 
 [prettier]: https://prettier.io
