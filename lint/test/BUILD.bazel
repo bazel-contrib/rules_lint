@@ -10,6 +10,7 @@ load(":lint_test_xml.bzl", "fake_lint_test")
 load(":macos_sdk_test.bzl", "macos_sdk_test_suite")
 load(":patcher_env_test.bzl", "patcher_env_test")
 load(":ruff_fix_test.bzl", "ruff_fix_reports")
+load(":ty_exec_compatible_with_test.bzl", "ty_exec_compatible_with_test")
 
 # Simulate a Ruff configuration failure, including stdout to catch overwrites.
 write_file(
@@ -161,3 +162,24 @@ gcc_includes_test(name = "gcc_includes_test")
 clang_tidy_flags_test_suite(name = "clang_tidy_flags_test")
 
 cppcheck_args_test_suite(name = "cppcheck_args_test")
+
+constraint_setting(
+    name = "lint_exec",
+    default_constraint_value = ":lint_exec_default",
+)
+
+constraint_value(
+    name = "lint_exec_default",
+    constraint_setting = ":lint_exec",
+)
+
+filegroup(
+    name = "ty_source",
+    srcs = ["ty_exec_compatible_with_test.bzl"],
+    tags = ["python"],
+)
+
+ty_exec_compatible_with_test(
+    name = "ty_exec_compatible_with_test",
+    target_under_test = ":ty_source",
+)
