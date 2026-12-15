@@ -6,10 +6,19 @@ bazel_dep(name = "aspect_rules_swc", version = "2.7.6")
 bazel_dep(name = "aspect_rules_ts", version = "3.10.1")
 bazel_dep(name = "bazel_lib", version = "3.8.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "jq.bzl", version = "0.6.0")
 
 local_path_override(
     module_name = "rules_lint",
     path = "../..",
+)
+
+# A checked-in external source exercises canonical repository paths.
+local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "local_repository")
+
+local_repository(
+    name = "stylelint_external_fixture",
+    path = "test/stylelint_external",
 )
 
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")

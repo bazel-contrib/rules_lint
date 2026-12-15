@@ -336,6 +336,7 @@ bzl_library(
         "//lint/private:lint_aspect",
         "//lint/private:patcher_action",
         "@aspect_rules_js//js:libs",
+        "@bazel_lib//lib:paths",
     ],
 )
 
