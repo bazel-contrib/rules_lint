@@ -28,3 +28,8 @@ esac
 bazel --nosystem_rc --nohome_rc test "$@" \
   --test_env=TY_EXPECT_LEGACY_PYI_SOURCES="$legacy_sources" \
   //test:ty_compatibility_tests
+
+bazel --nosystem_rc --nohome_rc test "$@" \
+  --@rules_python//python/config_settings:venvs_site_packages=yes \
+  --test_env=TY_EXPECT_LEGACY_PYI_SOURCES="$legacy_sources" \
+  //test:ty_compatibility_tests

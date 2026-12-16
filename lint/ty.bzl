@@ -169,6 +169,33 @@ def _resolve_import_path(import_path, workspace_name, bin_dir_path):
     external_rel = "external/" + import_path
     return [external_rel, bin_dir_path + "/" + external_rel]
 
+def _venv_site_packages_paths(venv_symlinks):
+    """Derive runfiles-root-relative site-packages roots from `PyInfo.venv_symlinks`.
+
+    When `rules_python` enables `venvs_site_packages`, wheel targets record their
+    packages in `PyInfo.venv_symlinks` instead of repo-qualified `PyInfo.imports`.
+    Each `LIB` entry maps a site-packages-relative `venv_path` to a
+    runfiles-root-relative `link_to_path` ending in `/<venv_path>`.
+
+    Args:
+        venv_symlinks: list of `VenvSymlinkEntry` values from `PyInfo.venv_symlinks`
+
+    Returns:
+        Unique runfiles-root-relative site-packages paths
+    """
+    roots = {}
+    for entry in venv_symlinks:
+        if entry.kind != "LIB" or not entry.link_to_path or not entry.venv_path:
+            continue
+        link_to_path = entry.link_to_path.rstrip("/")
+        venv_path = entry.venv_path.strip("/")
+        if not venv_path:
+            continue
+        suffix = "/" + venv_path
+        if link_to_path.endswith(suffix):
+            roots[link_to_path[:-len(suffix)]] = True
+    return roots.keys()
+
 # buildifier: disable=function-docstring
 def _ty_aspect_impl(target, ctx):
     if not should_visit(ctx.rule, ctx.attr._rule_kinds, ctx.attr._filegroup_tags):
@@ -185,6 +212,7 @@ def _ty_aspect_impl(target, ctx):
     import_paths = {
         ctx.bin_dir.path: True,
     }
+    venv_symlinks_depsets = []
 
     # Collect from deps, pyi_deps, and srcs attributes using PyInfo:
     # - pyi_deps provides type stub dependencies for rules_python targets.
@@ -201,6 +229,9 @@ def _ty_aspect_impl(target, ctx):
                     for info in infos:
                         transitive_sources.append(info.transitive_sources)
                         transitive_sources.append(info.transitive_pyi_files)
+                        venv_symlinks = getattr(info, "venv_symlinks", None)
+                        if venv_symlinks != None:
+                            venv_symlinks_depsets.append(venv_symlinks)
                     imports = depset(transitive = [info.imports for info in infos]).to_list()
                     if imports:
                         for import_path in imports:
@@ -211,11 +242,18 @@ def _ty_aspect_impl(target, ctx):
                         import_paths[dep.label.workspace_root] = True
                         import_paths[ctx.bin_dir.path + "/" + dep.label.workspace_root] = True
 
-    # The target's own `imports` roots, so its sources resolve its own stubs too.
+    # The target's own `imports` and `venv_symlinks` roots, so its sources resolve its own stubs too.
     if PyInfo in target:
         for import_path in target[PyInfo].imports.to_list():
             for e in _resolve_import_path(import_path, ctx.workspace_name, ctx.bin_dir.path):
                 import_paths[e] = True
+        target_venv_symlinks = getattr(target[PyInfo], "venv_symlinks", None)
+        if target_venv_symlinks != None:
+            venv_symlinks_depsets.append(target_venv_symlinks)
+
+    for site_packages in _venv_site_packages_paths(depset(transitive = venv_symlinks_depsets).to_list()):
+        for e in _resolve_import_path(site_packages, ctx.workspace_name, ctx.bin_dir.path):
+            import_paths[e] = True
 
     files_to_lint = filter_srcs(ctx.rule, PYTHON_SOURCE_ATTRIBUTES)
     outputs, info = output_files(_MNEMONIC, target, ctx)

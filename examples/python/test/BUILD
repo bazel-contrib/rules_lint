@@ -183,6 +183,33 @@ ty_test(
     srcs = [":dep_bcr"],
 )
 
+py_library(
+    name = "dep_pip",
+    srcs = ["dep_pip.py"],
+    deps = ["@pip//requests"],
+)
+
+ty_test(
+    name = "ty_should_find_pip_dep",
+    srcs = [":dep_pip"],
+)
+
+py_library(
+    name = "dep_pip_pyi_provider",
+    pyi_deps = ["@pip//requests"],
+)
+
+py_library(
+    name = "dep_pip_transitive_pyi",
+    srcs = ["dep_pip.py"],
+    deps = [":dep_pip_pyi_provider"],
+)
+
+ty_test(
+    name = "ty_should_find_transitive_pip_pyi_dep",
+    srcs = [":dep_pip_transitive_pyi"],
+)
+
 ty_test(
     name = "ty_should_resolve_pyi_deps",
     srcs = ["//src:uses_dependency_via_pyi_deps"],
@@ -354,6 +381,8 @@ test_suite(
     tests = [
         ":ty_example_runtime_test",
         ":ty_should_fail_unsupported_operator",
+        ":ty_should_find_pip_dep",
+        ":ty_should_find_transitive_pip_pyi_dep",
         ":ty_should_resolve_pyi_deps",
         ":ty_should_resolve_transitive_pyi_deps",
         ":ty_should_resolve_workspace_dep_with_imports",
