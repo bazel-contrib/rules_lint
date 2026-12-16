@@ -167,6 +167,8 @@ def run(root, folder, checks):
                 ["bazel", "test", "--build_tests_only", "--test_output=errors", "--@rules_lint//lint:fail_on_violation=false", "//..."],
             ],
         }
+        if folder == "examples/go":
+            commands["test"].append(["bash", "test/fact_cache_test.sh"])
         if folder == "examples/nodejs":
             # The CI config serializes Oxlint's large JS-plugin arena reservations.
             commands["test"][0].insert(2, "--config=ci")

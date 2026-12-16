@@ -93,7 +93,7 @@ class PipelineTest(unittest.TestCase):
         })
 
     def test_only_nodejs_requires_the_medium_queue(self):
-        for folder in ("nodejs", "yaml"):
+        for folder in ("nodejs", "yaml", "go"):
             self.write(self.root / "examples" / folder / "tools/lint/BUILD")
         jobs = [job for group in pipeline.pipeline(self.root)["steps"] for job in group["steps"]]
         nodejs = next(job for job in jobs if job["key"] == "examples-nodejs")
@@ -139,6 +139,16 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("--@rules_lint//lint:fail_on_violation=false", calls[-1][0])
         self.assertNotIn("--config=ci", calls[-1][0])
         self.assertIn("--build_tests_only", calls[-1][0])
+
+    def test_go_runs_fact_cache_regression_and_propagates_failure(self):
+        folder = self.root / "examples/go"
+        self.write(folder / "fixture", "original")
+        self.write(folder / "MODULE.bazel")
+        self.write(folder / "test/fact_cache_test.sh", "#!/usr/bin/env bash\nexit 23\n")
+        self.commit()
+        self.write(self.tools / "bazel", TOOL, executable=True)
+        self.assertEqual(pipeline.run(self.root, "examples/go", ["test"]), 1)
+        self.assertEqual([args[0] for args, _ in self.calls()], ["query", "test"])
 
     def test_example_without_tests_skips_only_after_successful_empty_query(self):
         folder = self.root / "examples/test-only"

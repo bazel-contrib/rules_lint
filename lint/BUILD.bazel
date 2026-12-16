@@ -63,6 +63,12 @@ config_setting(
     visibility = ["//visibility:private"],
 )
 
+# Escape hatch while golangci-lint fact caching matures.
+bool_flag(
+    name = "golangci_lint_fact_cache",
+    build_setting_default = True,
+)
+
 bool_flag(
     name = "debug",
     build_setting_default = False,

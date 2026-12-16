@@ -1,0 +1,16 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_test")
+
+# GOLANGCI_LINT_CACHEPROG helper used by lint_golangci_lint_aspect.
+go_binary(
+    name = "golangci_cacheprog",
+    srcs = ["main.go"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "golangci_cacheprog_test",
+    srcs = [
+        "main.go",
+        "main_test.go",
+    ],
+)

@@ -26,8 +26,9 @@ golangci_lint_test(
     expected_exit_code = 0,
 )
 
-# Every lint action starts with an empty private cache. Exit 1 alone cannot
-# distinguish the expected printf finding from a false undefined-symbol error.
+# consumer calls relay's printf wrapper. relay's printf facts come from its own
+# fact cache. Exit 1 alone cannot distinguish the expected printf finding from a
+# false undefined-symbol error.
 golangci_lint_facts_test(
     name = "golangci_lint_cross_package_facts",
     srcs = ["//test/analyzerfacts/consumer"],
@@ -59,4 +60,12 @@ jq_test(
         column: .locations[0].physicalLocation.region.startColumn
     }]""",
     filter2 = ".",
+)
+
+# lib embeds a go_source target. go_source has no compiled package of its own,
+# so the aspect must not run golangci-lint on it (that fails: no package, no SARIF).
+golangci_lint_test(
+    name = "golangci_lint_embedded_go_source",
+    srcs = ["//test/srconly:lib"],
+    expected_exit_code = 0,
 )
