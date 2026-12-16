@@ -68,6 +68,25 @@ indent_style = space
 indent_size = 4
 ```
 
+### YAML (Prettier)
+
+yamlfmt is the default YAML formatter (`yaml = "@rules_lint//format:yamlfmt"`).
+To use Prettier instead, supply a Prettier executable target and pass Prettier's
+arguments, since the default YAML arguments are yamlfmt's:
+
+```starlark
+load("@rules_lint//format:defs.bzl", "format_multirun")
+
+format_multirun(
+    name = "format",
+    yaml = ":prettier",
+    yaml_fix_args = ["--write", "--log-level=warn"],
+    yaml_check_args = ["--check", "--log-level=warn"],
+)
+```
+
+See the [YAML example](../examples/yaml) for a Prettier executable target.
+
 ### Ruby (Syntax Tree)
 
 Supply a stree executable target with `ruby = ":stree"`. The default arguments
