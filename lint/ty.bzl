@@ -20,7 +20,7 @@ load("//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OPTIONAL_SARIF_PARSER
 
 _MNEMONIC = "AspectRulesLintTy"
 
-def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code = None, env = {}, extra_search_paths = [], color = True, args = []):
+def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code = None, env = {}, extra_search_paths = [], color = True, args = [], venv_symlinks = depset()):
     """Run ty as an action under Bazel.
 
     ty supports persistent configuration files at both the project- and user-level
@@ -44,6 +44,9 @@ def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code 
         extra_search_paths: list of paths to add as --extra-search-path for third-party module resolution
         color: whether to enable color output (--color always) or disable it (--color never)
         args: additional command-line options
+        venv_symlinks: depset of rules_python VenvSymlinkEntry from the dependencies; the site-packages
+            roots of their wheels are added as --extra-search-path. This is how the wheels are found under
+            `--@rules_python//python/config_settings:venvs_site_packages=yes`, where PyInfo.imports omits them.
     """
     inputs = depset(srcs + config, transitive = [transitive_srcs])
     outputs = [stdout]
@@ -76,7 +79,7 @@ def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code 
     code_search_paths = []
 
     for p in extra_search_paths:
-        if "_types_" in p or "_stubs" in p:
+        if _is_stub_path(p):
             stub_search_paths.append(p)
         else:
             code_search_paths.append(p)
@@ -85,7 +88,14 @@ def ty_action(ctx, executable, srcs, transitive_srcs, config, stdout, exit_code 
     # shell command stays constant-size. Some candidates may not exist, so the
     # command filters them into the parameter file consumed by ty.
     search_path_args = ctx.actions.args()
-    search_path_args.add_all(stub_search_paths + code_search_paths)
+
+    # venv_symlinks is mapped when the command line is built, so the aspect never flattens it.
+    map_venv_stubs = _venv_search_paths(ctx.workspace_name, ctx.bin_dir.path, stubs = True)
+    map_venv_code = _venv_search_paths(ctx.workspace_name, ctx.bin_dir.path, stubs = False)
+    search_path_args.add_all(stub_search_paths)
+    search_path_args.add_all(venv_symlinks, map_each = map_venv_stubs, allow_closure = True, uniquify = True)
+    search_path_args.add_all(code_search_paths)
+    search_path_args.add_all(venv_symlinks, map_each = map_venv_code, allow_closure = True, uniquify = True)
     search_path_args.set_param_file_format("multiline")
     search_path_args.use_param_file("%s", use_always = True)
 
@@ -169,6 +179,42 @@ def _resolve_import_path(import_path, workspace_name, bin_dir_path):
     external_rel = "external/" + import_path
     return [external_rel, bin_dir_path + "/" + external_rel]
 
+def _is_stub_path(path):
+    return "_types_" in path or "_stubs" in path
+
+def _venv_search_paths(workspace_name, bin_dir_path, stubs):
+    """Return a map_each function from a VenvSymlinkEntry to the search paths of its wheel.
+
+    A library entry links `venv_path` to `link_to_path`, a runfiles-root-relative path that ends in
+    `venv_path`, so the wheel's site-packages root is what precedes it.
+
+    Args:
+        workspace_name: ctx.workspace_name (e.g. "_main")
+        bin_dir_path: ctx.bin_dir.path, used for generated file path
+        stubs: whether to map the entries of stub wheels or those of the other wheels
+
+    Returns:
+        A function that returns the execroot-relative candidate paths of the entry's site-packages root, or
+        None for an entry that is not a linked library or not of the requested kind. It fails on a library
+        entry whose link_to_path does not end in its venv_path.
+    """
+
+    def map_entry(entry):
+        if entry.kind != "LIB" or not entry.link_to_path:
+            return None
+        root = entry.link_to_path.removesuffix("/" + entry.venv_path)
+        if root == entry.link_to_path:
+            fail("ty: cannot find the site-packages root of {}: link_to_path {} does not end in venv_path {}".format(
+                entry.package,
+                entry.link_to_path,
+                entry.venv_path,
+            ))
+        if _is_stub_path(root) != stubs:
+            return None
+        return _resolve_import_path(root, workspace_name, bin_dir_path)
+
+    return map_entry
+
 # buildifier: disable=function-docstring
 def _ty_aspect_impl(target, ctx):
     if not should_visit(ctx.rule, ctx.attr._rule_kinds, ctx.attr._filegroup_tags):
@@ -177,6 +223,7 @@ def _ty_aspect_impl(target, ctx):
     # Collect transitive sources from dependencies using the standard PyInfo provider.
     # The target's own stubs are inputs too, even when generated and so not linted.
     transitive_sources = [depset(getattr(ctx.rule.files, "pyi_srcs", []))]
+    venv_symlinks = []
 
     # Collect import paths from PyInfo for --extra-search-path.
     # _resolve_import_path maps each entry to the correct execroot-relative path:
@@ -201,6 +248,8 @@ def _ty_aspect_impl(target, ctx):
                     for info in infos:
                         transitive_sources.append(info.transitive_sources)
                         transitive_sources.append(info.transitive_pyi_files)
+                        # PyInfo.venv_symlinks was added in rules_python 1.5.0.
+                        venv_symlinks.append(getattr(info, "venv_symlinks", depset()))
                     imports = depset(transitive = [info.imports for info in infos]).to_list()
                     if imports:
                         for import_path in imports:
@@ -229,10 +278,11 @@ def _ty_aspect_impl(target, ctx):
     # Pass transitive sources to ty_action so ty can resolve imports from dependencies
     transitive_srcs_depset = depset(transitive = transitive_sources)
     extra_search_paths = import_paths.keys()
-    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, outputs.human.out, outputs.human.exit_code, env = color_env, extra_search_paths = extra_search_paths, color = ctx.attr._options[LintOptionsInfo].color, args = ctx.attr._args)
+    venv_symlinks_depset = depset(transitive = venv_symlinks)
+    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, outputs.human.out, outputs.human.exit_code, env = color_env, extra_search_paths = extra_search_paths, color = ctx.attr._options[LintOptionsInfo].color, args = ctx.attr._args, venv_symlinks = venv_symlinks_depset)
 
     raw_machine_report = ctx.actions.declare_file(OUTFILE_FORMAT.format(label = target.label.name, mnemonic = _MNEMONIC, suffix = "raw_machine_report"))
-    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, raw_machine_report, outputs.machine.exit_code, extra_search_paths = extra_search_paths, color = False, args = ctx.attr._args)
+    ty_action(ctx, ctx.executable._ty, files_to_lint, transitive_srcs_depset, ctx.files._config_file, raw_machine_report, outputs.machine.exit_code, extra_search_paths = extra_search_paths, color = False, args = ctx.attr._args, venv_symlinks = venv_symlinks_depset)
 
     # Ideally we'd just use {"TY_OUTPUT_FORMAT": "sarif"} however it prints absolute paths; see https://github.com/astral-sh/ruff/issues/14985
     # This issue should also be resolved when the issue from ruff is fixed.

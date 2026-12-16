@@ -4,7 +4,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
 # buildifier: disable=bzl-visibility
 load("@rules_lint//lint/private:machine_report_testing.bzl", "report_test")  # @unused: used in commented-out tests
-load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load(
     "//tools/lint:linters.bzl",
     "bandit_test",
@@ -360,4 +360,18 @@ test_suite(
         ":ty_should_scope_materialized_command",
         ":ty_type_only_test",
     ],
+)
+
+# The venv layout leaves PyInfo.imports without the wheels' paths, see lint/ty.bzl.
+py_binary(
+    name = "dep_pip_venv",
+    srcs = ["dep_pip.py"],
+    config_settings = {"@rules_python//python/config_settings:venvs_site_packages": "yes"},
+    main = "dep_pip.py",
+    deps = ["@pip//requests"],
+)
+
+ty_test(
+    name = "ty_should_find_pip_dep_in_venv",
+    srcs = [":dep_pip_venv"],
 )
