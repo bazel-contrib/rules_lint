@@ -240,7 +240,7 @@ def _ty_aspect_impl(target, ctx):
 
     return [info]
 
-def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_test"], filegroup_tags = ["python", "lint-with-ty"], args = []):
+def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_test"], filegroup_tags = ["python", "lint-with-ty"], args = [], exec_compatible_with = []):
     """A factory function to create a linter aspect.
 
     Attrs:
@@ -249,6 +249,7 @@ def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_
         rule_kinds: which [kinds](https://bazel.build/query/language#kind) of rules should be visited by the aspect
         filegroup_tags: filegroups tagged with these tags will be visited by the aspect in addition to Python rule kinds
         args: additional command-line options to pass to ty
+        exec_compatible_with: canonical labels, as strings, of the constraints that the execution platform of each ty action must satisfy, such as `[str(Label("//my:constraint"))]`
     """
 
     return aspect(
@@ -282,4 +283,5 @@ def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_
             ),
         },
         toolchains = [OPTIONAL_SARIF_PARSER_TOOLCHAIN],
+        exec_compatible_with = exec_compatible_with,
     )
