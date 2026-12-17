@@ -186,11 +186,11 @@ def _ty_aspect_impl(target, ctx):
         ctx.bin_dir.path: True,
     }
 
-    # Collect from deps, pyi_deps, and srcs attributes using PyInfo:
-    # - pyi_deps provides type stub dependencies for rules_python targets.
+    # Collect from deps, pyi_deps, type_deps, and srcs attributes using PyInfo:
+    # - pyi_deps (rules_python) and type_deps (aspect_rules_py) provide type stub dependencies.
     # - When srcs contain labels to other targets (e.g., genrules that produce .py files),
     #   we need to collect their transitive sources for proper type resolution.
-    for attr_name in ("deps", "pyi_deps", "srcs"):
+    for attr_name in ("deps", "pyi_deps", "type_deps", "srcs"):
         if hasattr(ctx.rule.attr, attr_name):
             for dep in getattr(ctx.rule.attr, attr_name):
                 if PyInfo in dep:
