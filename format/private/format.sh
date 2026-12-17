@@ -13,6 +13,50 @@ source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
   { echo>&2 "ERROR: runfiles.bash initializer cannot find $f. An executable rule may have forgotten to expose it in the runfiles, or the binary may require RUNFILES_DIR to be set."; exit 1; }; f=; set -e
 # --- end runfiles.bash initialization v3 ---
 
+# Under `bazel test` (format_test), write the JUnit XML at $XML_OUTPUT_FILE
+# ourselves, with the formatter's output in the <failure> body. Otherwise Bazel
+# runs a second action after the test to generate XML that only says the test
+# exited non-zero. Runs this script again with the output captured, before any
+# cd, so a relative $0 still resolves.
+if [[ -n "${XML_OUTPUT_FILE:-}" ]] && [ "${BASH_SOURCE[0]}" -ef "$0" ]; then
+  function xml_attr() {
+    local s="$1"
+    s="${s//&/&amp;}"
+    s="${s//</&lt;}"
+    s="${s//>/&gt;}"
+    s="${s//\"/&quot;}"
+    printf '%s' "$s"
+  }
+
+  # Formatter output may be coloured, and XML 1.0 forbids most control characters,
+  # so strip ANSI escapes and those characters. "]]>" would end the CDATA early.
+  function xml_cdata() {
+    local esc
+    esc=$(printf '\033')
+    printf '<![CDATA['
+    sed -e "s/${esc}\[[0-9;]*[A-Za-z]//g" -e 's/]]>/]]]]><![CDATA[>/g' "$1" | tr -d '\000-\010\013\014\016-\037'
+    printf ']]>'
+  }
+
+  log=$(mktemp)
+  code=0
+  XML_OUTPUT_FILE= "$0" "$@" 2>&1 | tee "$log" || code=$?
+  name=$(xml_attr "${TEST_TARGET:-format}")
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    if [[ $code -eq 0 ]]; then
+      echo "<testsuites><testsuite name=\"${name}\" tests=\"1\" failures=\"0\" errors=\"0\">"
+      echo "<testcase name=\"${name}\" classname=\"${name}\"/>"
+    else
+      echo "<testsuites><testsuite name=\"${name}\" tests=\"1\" failures=\"1\" errors=\"0\">"
+      echo "<testcase name=\"${name}\" classname=\"${name}\"><failure message=\"formatter exited with code ${code}\">$(xml_cdata "$log")</failure></testcase>"
+    fi
+    echo '</testsuite></testsuites>'
+  } > "$XML_OUTPUT_FILE"
+  rm -f "$log"
+  exit $code
+fi
+
 # Prefer BUILD_WORKING_DIRECTORY so git ls-files scopes to the invoking subtree
 # and all paths stay CWD-relative. The previous unset BUILD_WORKING_DIRECTORY
 # (#327) was wrong — see https://github.com/aspect-build/rules_lint/pull/882.
