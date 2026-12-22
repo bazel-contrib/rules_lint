@@ -169,8 +169,17 @@ def _resolve_import_path(import_path, workspace_name, bin_dir_path):
     external_rel = "external/" + import_path
     return [external_rel, bin_dir_path + "/" + external_rel]
 
+def _py_infos(target, py_info_providers):
+    return [target[provider] for provider in py_info_providers if provider in target]
+
+def _imports_of(info):
+    pyi_imports = getattr(info, "pyi_imports", None)
+    if pyi_imports == None:
+        return [info.imports]
+    return [info.imports, pyi_imports]
+
 # buildifier: disable=function-docstring
-def _ty_aspect_impl(target, ctx):
+def _ty_aspect_impl(target, ctx, py_info_providers):
     if not should_visit(ctx.rule, ctx.attr._rule_kinds, ctx.attr._filegroup_tags):
         return []
 
@@ -193,15 +202,18 @@ def _ty_aspect_impl(target, ctx):
     for attr_name in ("deps", "pyi_deps", "srcs"):
         if hasattr(ctx.rule.attr, attr_name):
             for dep in getattr(ctx.rule.attr, attr_name):
-                if PyInfo in dep:
-                    infos = [dep[PyInfo]]
-                    type_checking_info = getattr(dep[PyInfo], "type_checking_info", None)
-                    if type_checking_info != None:
-                        infos.append(type_checking_info)
+                dep_infos = _py_infos(dep, py_info_providers)
+                if dep_infos:
+                    infos = []
+                    for dep_info in dep_infos:
+                        infos.append(dep_info)
+                        type_checking_info = getattr(dep_info, "type_checking_info", None)
+                        if type_checking_info != None:
+                            infos.append(type_checking_info)
                     for info in infos:
                         transitive_sources.append(info.transitive_sources)
                         transitive_sources.append(info.transitive_pyi_files)
-                    imports = depset(transitive = [info.imports for info in infos]).to_list()
+                    imports = depset(transitive = [roots for info in infos for roots in _imports_of(info)]).to_list()
                     if imports:
                         for import_path in imports:
                             resolved = _resolve_import_path(import_path, ctx.workspace_name, ctx.bin_dir.path)
@@ -212,8 +224,8 @@ def _ty_aspect_impl(target, ctx):
                         import_paths[ctx.bin_dir.path + "/" + dep.label.workspace_root] = True
 
     # The target's own `imports` roots, so its sources resolve its own stubs too.
-    if PyInfo in target:
-        for import_path in target[PyInfo].imports.to_list():
+    for target_info in _py_infos(target, py_info_providers):
+        for import_path in target_info.imports.to_list():
             for e in _resolve_import_path(import_path, ctx.workspace_name, ctx.bin_dir.path):
                 import_paths[e] = True
 
@@ -240,7 +252,13 @@ def _ty_aspect_impl(target, ctx):
 
     return [info]
 
-def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_test"], filegroup_tags = ["python", "lint-with-ty"], args = []):
+def _make_ty_aspect_impl(py_info_providers):
+    def _impl(target, ctx):
+        return _ty_aspect_impl(target, ctx, py_info_providers)
+
+    return _impl
+
+def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_test"], filegroup_tags = ["python", "lint-with-ty"], args = [], py_info_providers = None):
     """A factory function to create a linter aspect.
 
     Attrs:
@@ -249,10 +267,18 @@ def lint_ty_aspect(binary, config, rule_kinds = ["py_binary", "py_library", "py_
         rule_kinds: which [kinds](https://bazel.build/query/language#kind) of rules should be visited by the aspect
         filegroup_tags: filegroups tagged with these tags will be visited by the aspect in addition to Python rule kinds
         args: additional command-line options to pass to ty
+        py_info_providers: providers to read Python sources and import roots from, for rulesets
+            whose `PyInfo` is not the one from rules_python (for example aspect_rules_py's).
+            Each one needs `imports`, `transitive_sources` and `transitive_pyi_files`;
+            `type_checking_info` and `pyi_imports` are read when present.
+            A target with several of them contributes all of them.
+            Defaults to `[PyInfo]` from rules_python.
     """
+    if py_info_providers == None:
+        py_info_providers = [PyInfo]
 
     return aspect(
-        implementation = _ty_aspect_impl,
+        implementation = _make_ty_aspect_impl(py_info_providers),
         # Propagate the aspect to dependencies so they are also linted.
         # Transitive sources for type resolution are obtained via PyInfo provider.
         attr_aspects = ["deps"],
