@@ -214,3 +214,14 @@ git commit --message 'add subdirectory js file'
     exit 1
   }
 )
+
+# A launcher can invoke the wrapper by a relative path outside the workspace.
+(
+  cd "$TEST_SRCDIR/_main"
+  output=$(BUILD_WORKSPACE_DIRECTORY="$TEST_TMPDIR" lang=Go tool=/bin/echo \
+    ./format/private/format.sh src.go 2>&1)
+  [[ "$output" == *src.go* ]] || {
+    echo >&2 "Expected the formatter to receive src.go, got: $output"
+    exit 1
+  }
+)

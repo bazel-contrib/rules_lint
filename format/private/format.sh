@@ -343,8 +343,8 @@ function run-format {
   fi
 }
 
-# Check if our script is the main entry point, not being sourced by a test
-if [ "${BASH_SOURCE[0]}" -ef "$0" ]; then
+# Compare paths as passed because a relative launcher path may no longer resolve after cd.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     bin="$(rlocation $tool)"
     if [ ! -e "$bin" ]; then
         echo >&2 "cannot locate binary $tool"
