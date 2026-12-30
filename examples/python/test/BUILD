@@ -15,6 +15,12 @@ load(
     "ty_test",
 )
 load(
+    ":foreign_py_info.bzl",
+    "foreign_py_library",
+    "ty_default_providers_test",
+    "ty_foreign_providers_test",
+)
+load(
     ":machine_output.bzl",
     "machine_bandit_report",
     "machine_flake8_report",
@@ -360,4 +366,45 @@ test_suite(
         ":ty_should_scope_materialized_command",
         ":ty_type_only_test",
     ],
+)
+
+foreign_py_library(
+    name = "foreign_dep_unread",
+    srcs = [
+        "foreign_root/foreign_pkg/__init__.py",
+        "foreign_root/foreign_pkg/helper.py",
+    ],
+    imports = ["foreign_root"],
+)
+
+foreign_py_library(
+    name = "uses_foreign_unread",
+    srcs = ["uses_foreign.py"],
+    deps = [":foreign_dep_unread"],
+)
+
+ty_default_providers_test(
+    name = "ty_should_not_see_foreign_py_info_by_default",
+    srcs = [":uses_foreign_unread"],
+    expected_exit_code = 1,
+)
+
+foreign_py_library(
+    name = "foreign_dep",
+    srcs = [
+        "foreign_root/foreign_pkg/__init__.py",
+        "foreign_root/foreign_pkg/helper.py",
+    ],
+    imports = ["foreign_root"],
+)
+
+foreign_py_library(
+    name = "uses_foreign",
+    srcs = ["uses_foreign.py"],
+    deps = [":foreign_dep"],
+)
+
+ty_foreign_providers_test(
+    name = "ty_should_read_py_info_providers",
+    srcs = [":uses_foreign"],
 )
